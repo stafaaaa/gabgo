@@ -196,7 +196,9 @@ class ExcelVorlage:
             table = re.sub(r'(<tableColumn\b[^>]*?\sname="' + PRUEF_TITEL + '")', link + r"\1", table, 1)
             table = re.sub(r'(<tableColumns\b[^>]*?count=")(\d+)"', lambda m: f'{m.group(1)}{int(m.group(2)) + 1}"',
                            table, 1)
-            table = re.sub(r'(<(?:table|autoFilter)\b[^>]*?\sref="[A-Z]+\d+:)H(\d+")', r"\1I\2", table)
+            table = re.sub(r'(<filterColumn\b[^>]*?\scolId=")(\d+)"',  # Filter auf dem Prüfhinweis (0-basiert)
+                           lambda m: f'{m.group(1)}{int(m.group(2)) + (int(m.group(2)) >= 7)}"', table)
+            table = _spalten_verschieben(table, 8)  # Bereich der Tabelle, des Filters und der Sortierung
             self.parts[b.table_part] = table.encode("utf-8")
             sheet = self.parts[b.sheet_part].decode("utf-8")
             sheet = _spalten_verschieben(sheet, 8)
@@ -837,9 +839,24 @@ def _spalten_verschieben(sheet: str, ab: int) -> str:
         return re.sub(r"(\$?)([A-Z]{1,3})(\$?\d+)", lambda r: r.group(1) + (
             _col_name(_col_nr(r.group(2)) + 1) if _col_nr(r.group(2)) >= ab else r.group(2)) + r.group(3), m.group(0))
     sheet = re.sub(r'(?:sqref|ref)="[^"]*"', bereich, sheet)
+    sheet = re.sub(r"(<(f|calculatedColumnFormula)\b[^>]*>)(.*?)(</\2>)",
+                   lambda m: m.group(1) + _formel_verschieben(m.group(3), ab) + m.group(4), sheet, flags=re.S)
     sheet = sheet.replace(escape(PRUEF_FORMEL_ALT), escape(PRUEF_FORMEL)).replace(PRUEF_FORMEL_ALT, PRUEF_FORMEL)
     return re.sub(r'spans="(\d+):(\d+)"', lambda m: f'spans="{m.group(1)}:{int(m.group(2)) + (int(m.group(2)) >= ab)}"',
                   sheet)
+
+
+FORMEL_BEZUG = re.compile(r"(?<![\w.!$'\]])(\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?|\$?[A-Z]{1,3}:\$?[A-Z]{1,3})"
+                          r"(?![\w(!])")
+
+
+def _formel_verschieben(formel: str, ab: int) -> str:
+    """Bezüge auf dasselbe Blatt (ohne "Blatt!") ab Spalte ab eins nach rechts; Texte in Anführungszeichen bleiben."""
+    def bezug(m):
+        return re.sub(r"(\$?)([A-Z]{1,3})(?=\$?\d|:|$)", lambda r: r.group(1) + (
+            _col_name(_col_nr(r.group(2)) + 1) if _col_nr(r.group(2)) >= ab else r.group(2)), m.group(0))
+    teile = re.split(r'((?:"|&quot;).*?(?:"|&quot;))', formel)
+    return "".join(t if i % 2 else FORMEL_BEZUG.sub(bezug, t) for i, t in enumerate(teile))
 
 
 LISTE_BEREICH = re.compile(r"((?:'|&apos;)?Liste KfZ_Fahrer(?:'|&apos;)?!\$?A\$?2:\$?C\$?)(\d+)")

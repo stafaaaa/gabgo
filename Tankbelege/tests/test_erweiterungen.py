@@ -1467,3 +1467,51 @@ def test_notizen_in_h_und_i_unter_der_tabelle_bleiben(tmp_path):
     ExcelVorlage(ziel).speichern(ziel, [Zeile("545E", date(2026, 1, 21), 30.0, 52.5, 11900)], anhaengen=True)
     ws = belegblatt(ziel)
     assert ws["H8"].value == "Notiz H" and ws["I9"].value == "Notiz I" and ws["F4"].value == 52.5
+
+
+def test_migration_verschiebt_filter_auf_den_pruefhinweis(tmp_path):
+    import shutil
+    import zipfile
+    ziel = tmp_path / "alt.xlsx"
+    shutil.copy(Path(__file__).parent / "daten" / "alte_datei_pruefhinweis_in_h.xlsx", ziel)
+    ev = ExcelVorlage(ziel)
+    teil = ev.blaetter["2026-01"].table_part
+    with zipfile.ZipFile(ziel) as a:
+        roh = a.read(teil).decode("utf-8")
+    assert '<autoFilter ref="A1:H4"/>' in roh
+    t = roh.replace('<autoFilter ref="A1:H4"/>', '<autoFilter ref="A1:H4"><filterColumn colId="7"><customFilters>'
+                    '<customFilter val="*"/></customFilters></filterColumn></autoFilter>')
+    with zipfile.ZipFile(ziel) as a, zipfile.ZipFile(tmp_path / "f.xlsx", "w") as b:
+        for i in a.infolist():
+            b.writestr(i, t.encode("utf-8") if i.filename == teil else a.read(i.filename))
+    neu = ExcelVorlage(tmp_path / "f.xlsx").parts[teil].decode("utf-8")
+    assert 'ref="A1:I4"' in neu and 'colId="8"' in neu and 'name="Beleg (PDF öffnen)"' in neu
+
+
+def test_ki_bild_abgelehnt_fragt_nur_mit_text(monkeypatch):
+    import belege_core as bc
+    aufrufe = []
+
+    def antwort(ki, prompt, b64, timeout):
+        aufrufe.append(b64 is not None)
+        if b64:
+            raise ValueError("HTTP 400 Bad Request image not supported")
+        return '{"kilometerstand": 4321}'
+    monkeypatch.setattr(ki_anbieter, "_antwort_text", antwort)
+    monkeypatch.setattr(ki_anbieter, "_bild_b64", lambda b: "x")
+    d = ki_anbieter.frage_ki(ki_anbieter.KiEinstellung("openrouter", "", "k"), "T", object(), bc.FahrzeugListe([]),
+                             pause=0)
+    assert aufrufe == [True, False] and d.kilometerstand == 4321
+
+
+def test_migration_verschiebt_formelbezuege(tmp_path):
+    import shutil
+    ziel = tmp_path / "alt.xlsx"
+    shutil.copy(Path(__file__).parent / "daten" / "alte_datei_pruefhinweis_in_h.xlsx", ziel)
+    wb = openpyxl.load_workbook(ziel)
+    wb["2026-01"]["K3"] = '=IF(LEFT(H3,1)="*","prüfen","")&COUNTIF(H:H,"H1")'
+    wb.save(ziel)
+    ExcelVorlage(ziel).speichern(ziel, [Zeile("545E", date(2026, 1, 21), 30.0, 52.5, 11900)], anhaengen=True)
+    ws = openpyxl.load_workbook(ziel)["2026-01"]
+    assert ws["L3"].value == '=IF(LEFT(I3,1)="*","prüfen","")&COUNTIF(I:I,"H1")'
+    assert ws["B3"].value.endswith("'Liste KfZ_Fahrer'!$A$2:$C$997,2,FALSE)")
