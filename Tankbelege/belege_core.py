@@ -47,8 +47,9 @@ POSTEN_ARTEN = [
                            r"leuchtmittel", re.I)),
 ]
 KEIN_POSTEN = re.compile(r"rabatt|gutschein|bonus|payback|punkte|storno|mwst|\bust\b|netto|steuer|pfand", re.I)
-ABZUG_WORDS = re.compile(r"rabatt|nachlass|gutschein|bonus|ersparnis|pfand|discount", re.I)
-"""Zeilen, die den Endbetrag gegenüber Liter x Literpreis bzw. den Posten verändern."""
+RABATT_WORDS = re.compile(r"rabatt|nachlass|gutschein|bonus|ersparnis|discount", re.I)
+"""Zeilen, die den Kraftstoffbetrag gegenüber Liter x Literpreis verändern."""
+PFAND_WORDS = re.compile(r"pfand", re.I)
 TOTAL_WORDS = re.compile(r"\bsumme\b|gesamt|zu zahlen|\bbetrag\b|\btotal\b", re.I)
 NETTO_WORDS = re.compile(r"netto|\bnet\b|^(?!.*\b(?:(?:inkl|incl)\w*\.?\s*(?:\d+(?:[.,]\d+)?\s*%\s*)?(?:mwst|ust|steuer|vat)|brutto\b))"
                          r"(?=.*(?:mwst|\bust\b|steuer|\bvat\b))", re.I)
@@ -225,7 +226,7 @@ class FahrzeugListe:
                 elif nach in E_LIKE:  # Ziffer: verlesenes E oder z. B. Zapfsäulennummer
                     alternativen[tokens[0]] = tokens[0] + "E"
                 candidates.append(tokens[0])
-        candidates += [m.group(1) for m in PLATE_ANYWHERE.finditer(text)]
+        candidates += [re.sub(r"\s+", " ", m.group(1)) for m in PLATE_ANYWHERE.finditer(text)]
         for fuzzy in (False, True):
             if fuzzy and self.neu_erlaubt:
                 for cand in candidates:
@@ -446,7 +447,8 @@ def parse_text(text: str, fahrzeuge: FahrzeugListe) -> BelegDaten:
                 daten.summe = vals[-1]
                 break
 
-    abzug = any(ABZUG_WORDS.search(l) and amounts(l) for l in lines)
+    rabatt = any(RABATT_WORDS.search(l) and any(amounts(l)) for l in lines)
+    pfand = any(PFAND_WORDS.search(l) and any(amounts(l)) for l in lines)
     if daten.menge is not None:
         all_amounts = [a for l in lines for a in amounts(l)]
         price = None
@@ -462,7 +464,7 @@ def parse_text(text: str, fahrzeuge: FahrzeugListe) -> BelegDaten:
                         calc = round(daten.menge * unit_price, 2) if unit_price else None
                         passt_summe = daten.summe is not None and abs(
                             daten.summe - (daten.waesche_preis or 0) - sum(p for _, p in daten.posten) - price) <= 0.02
-                        if calc and not abzug and not passt_summe and _eine_ziffer_anders(price, calc):  # z. B. 56,30 statt 66,30 gelesen
+                        if calc and not rabatt and not passt_summe and _eine_ziffer_anders(price, calc):  # z. B. 56,30 statt 66,30 gelesen
                             daten.hinweise.append(f"OCR-Korrektur Kraftstoffpreis {_fmt(price)} -> {_fmt(calc)} "
                                                   f"(Liter x Literpreis)")
                             price = calc
@@ -475,7 +477,7 @@ def parse_text(text: str, fahrzeuge: FahrzeugListe) -> BelegDaten:
             price = round(daten.menge * unit_price, 2)
             daten.hinweise.append("Kraftstoffpreis aus Liter x Literpreis berechnet")
             daten.preis_berechnet = True
-        if unit_price and price and not abzug and abs(daten.menge * unit_price - price) > 0.02:
+        if unit_price and price and not rabatt and abs(daten.menge * unit_price - price) > 0.02:
             q = round(price / unit_price, 2)  # Literzahl verlesen, z. B. 51,71 statt 61,71
             if abs(q * unit_price - price) <= 0.01 and (_eine_ziffer_anders(daten.menge, q)
                                                        or f"{q:.2f}".endswith(f"{daten.menge:.2f}")):
@@ -493,7 +495,7 @@ def parse_text(text: str, fahrzeuge: FahrzeugListe) -> BelegDaten:
             if 1 <= value <= 3_000_000:
                 daten.kilometerstand = value
                 break
-    if not abzug:
+    if not rabatt and not pfand:
         _summe_abgleichen(daten, unit_price)
     return daten
 
@@ -1040,7 +1042,7 @@ def _fehlende_posten_ergaenzen(llm: BelegDaten, ocr: BelegDaten, ergaenzt: list[
     arten = {a for a, _ in llm.posten}
     neu = [(a, p) for a, p in ocr.posten if a not in arten]
     waesche = ocr.waesche_preis if ocr.hat_waesche and not llm.hat_waesche else None
-    if abs(sum(p for _, p in neu) + (waesche or 0) - rest) > 0.02:
+    if abs(sum(p for _, p in neu) + (waesche or 0) - rest) > 0.005:
         return
     if neu:
         llm.posten = tuple(llm.posten) + tuple(neu)

@@ -1637,3 +1637,22 @@ def test_bild_abgelehnt_scan_ohne_textschicht_fragt_ki_mit_ocr_text(fz, monkeypa
     monkeypatch.setattr(bc, "_ocr_auswerten", lambda s, f, l: (bc.BelegDaten(), ["Super 4,06 L 8,03"]))
     d = bc.auswerten(seite, fz, "deu", ki_anbieter.KiEinstellung("openrouter", "", "k"))
     assert gefragt == [(None, True), ("Super 4,06 L 8,03", False)] and d.kraftstoff_preis == 8.03
+
+
+def test_pfand_oder_nullbonus_blockiert_literkorrektur_nicht(fz):
+    d = parse("*DIESEL\n1,889 EUR/Liter\n51,71 Liter\nDiesel 116,57 EUR\nBonus 0,00\nPfand 0,25\nTOTAL 116,82 EUR", fz)
+    assert d.menge == 61.71
+
+
+def test_kennzeichen_mit_tabulator_findet_vorlagenfahrzeug(fz):
+    fahrzeug, roh, _ = fz.find_in_text("GE EL 654\tE")
+    assert str(fahrzeug.endziffer) == "654E" and "\t" not in roh
+
+
+def test_ocr_position_mit_cent_abweichung_wird_nicht_ergaenzt(tmp_path, fz, monkeypatch):
+    seite = _ki_seite(tmp_path, "Super 4,06 L 8,03\nErdgas 21,61 kg 34,98\nSumme 43,02\nKennzeichen GE EL 1245\n"
+                      "22.05.2026\nKilometerstand 53909", {
+                          "kennzeichen": "GE EL 1245", "datum": "22.05.2026", "menge": 4.06, "einheit": "l",
+                          "kraftstoff_preis": 8.03, "summe": 43.02, "kilometerstand": 53909}, monkeypatch)
+    d = bc.auswerten(seite, fz, "deu", ki_anbieter.KiEinstellung("openrouter", "", "k"))
+    assert (21.61, 34.98) not in liter(d)
