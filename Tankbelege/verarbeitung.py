@@ -552,6 +552,8 @@ def _korrigiert(k: tuple, korrigiert: list[tuple]) -> bool:
 def _ohne_endziffer_gleich(alt: tuple, neu: tuple, liter_leer: bool = False) -> bool:
     """alt hat keine Endziffer, stimmt aber in Datum, Liter und Preis exakt mit neu überein
     (leere Liter-Spalte nur bei Zusatzzeilen)."""
+    if liter_leer and alt[2] is None and neu[2] == WAESCHE:  # Zusatzzeile einer Vorversion mit leerer Liter-Spalte
+        neu = neu[:2] + (None,) + neu[3:]
     return _ohne_endziffer(alt[0]) and alt[1] is not None and (alt[2] is not None or liter_leer) and \
         alt[1:] == neu[1:]
 

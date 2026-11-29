@@ -1365,3 +1365,12 @@ def test_fertige_belege_mit_pdf_ansicht_monat_und_art(tmp_path):
         assert f.felder["liter"].get() == "Wäsche"
     finally:
         root.destroy()
+
+
+def test_zusatzzeile_mit_leerer_liter_spalte_der_vorversion_wird_ergaenzt(tmp_path):
+    ziel = tmp_path / "z.xlsx"
+    d = date(2026, 1, 20)
+    ExcelVorlage(VORLAGE).speichern(ziel, [Zeile(None, d, 40.0, 70.0, 11836), Zeile(None, d, None, 7.99, 11836)])
+    _pdf(tmp_path / "B", "a.pdf", "Diesel 40,00 l 70,00\n1,750 €/l\nAdBlue 7,99\nSumme 77,99" + FUSS)
+    erg = verarbeiten(VORLAGE, tmp_path / "B", ziel)
+    assert erg.zeilen == [] and len(erg.ergaenzt) == 2 and len(_eintragungen(ziel)) == 2
