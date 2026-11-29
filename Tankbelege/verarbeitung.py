@@ -336,9 +336,9 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
             if _unvollstaendig(z):
                 continue
             n = next((n for n, k, _ in excel.eintrag_zeilen
-                      if n not in ergaenzen and _ohne_endziffer_gleich(k, z.key())), None)
+                      if n not in ergaenzen and _ohne_endziffer_gleich(k, z.key(), z.zusatz)), None)
             i = None if n is not None else \
-                next((i for i, alt in enumerate(neue) if _ohne_endziffer_gleich(alt.key(), z.key())), None)
+                next((i for i, alt in enumerate(neue) if _ohne_endziffer_gleich(alt.key(), z.key(), z.zusatz)), None)
             if n is not None or i is not None:
                 ziele[id(z)] = (n, i)
         offen = [z for z in pz if not _unvollstaendig(z) and schluessel(z.key()) not in gesehen
@@ -539,9 +539,11 @@ def _korrigiert(k: tuple, korrigiert: list[tuple]) -> bool:
     return k in korrigiert
 
 
-def _ohne_endziffer_gleich(alt: tuple, neu: tuple) -> bool:
-    """alt hat keine Endziffer, stimmt aber in Datum, Liter und Preis exakt mit neu überein."""
-    return _ohne_endziffer(alt[0]) and alt[1] is not None and alt[2] is not None and alt[1:] == neu[1:]
+def _ohne_endziffer_gleich(alt: tuple, neu: tuple, liter_leer: bool = False) -> bool:
+    """alt hat keine Endziffer, stimmt aber in Datum, Liter und Preis exakt mit neu überein
+    (leere Liter-Spalte nur bei Zusatzzeilen)."""
+    return _ohne_endziffer(alt[0]) and alt[1] is not None and (alt[2] is not None or liter_leer) and \
+        alt[1:] == neu[1:]
 
 
 def _km_zuordnung(excel: ExcelVorlage, belege: list[bc.BelegDaten]) -> set[int]:

@@ -1290,3 +1290,13 @@ def test_frueherer_gesamtsummen_import_ohne_endziffer_wird_nicht_doppelt_gebucht
     _pdf(tmp_path / "B", "a.pdf", "Super 56,37 l 101,41\n1,799 €/l\nGlanzwäsche 11,49\nSumme 112,90" + FUSS)
     erg = verarbeiten(VORLAGE, tmp_path / "B", ziel)
     assert erg.zeilen == [] and len(_eintragungen(ziel)) == 1
+
+
+def test_endziffer_ergaenzt_auch_in_zusatzzeile_ohne_liter(tmp_path):
+    ziel = tmp_path / "z.xlsx"
+    d = date(2026, 1, 20)
+    ExcelVorlage(VORLAGE).speichern(ziel, [Zeile(None, d, 40.0, 70.0, 11836), Zeile(None, d, None, 7.99, 11836)])
+    _pdf(tmp_path / "B", "a.pdf", "Diesel 40,00 l 70,00\n1,750 €/l\nAdBlue 7,99\nSumme 77,99" + FUSS)
+    erg = verarbeiten(VORLAGE, tmp_path / "B", ziel)
+    assert [z for _, z in erg.zeilen] == [] and len(erg.ergaenzt) == 2
+    assert [(r[0], r[4], r[5]) for r in _eintragungen(ziel)] == [("545E", 40, 70), ("545E", None, 7.99)]
