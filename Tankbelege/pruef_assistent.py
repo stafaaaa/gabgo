@@ -383,10 +383,14 @@ def index_merken(ziel: Path, eintraege) -> None:
 
 def index_finden(ziel: Path, p) -> tuple[str, int]:
     daten = index_laden(ziel)
+    name = Path(ziel).name.casefold()
+    # Einträge ohne Dateinamen (erste Version) nur, wenn keine andere Arbeitsmappe im Ordner liegt
+    allein = not any(f.name.casefold() != name and not f.name.startswith("~$")
+                     for f in Path(ziel).parent.glob("*.xlsx"))
     for liter in ([p.liter, "Wäsche"] if p.liter is None else [p.liter]):  # Zusatzzeile einer Vorversion: leer
         schluessel = _index_schluessel(p.endziffer, p.datum, liter, p.preis)
         # je Ziel-Datei (mehrere im selben Ordner möglich); ohne Dateinamen: Einträge der ersten Version
-        for v in (daten.get(Path(ziel).name.casefold() + "|" + schluessel), daten.get(schluessel)):
+        for v in (daten.get(name + "|" + schluessel), daten.get(schluessel) if allein else None):
             if isinstance(v, list) and len(v) == 2:
                 return str(v[0]), int(v[1])
     return "", 0

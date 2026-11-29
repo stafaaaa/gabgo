@@ -1412,3 +1412,15 @@ def test_zusatzzeile_nach_sortieren_wird_nicht_doppelt_gebucht(tmp_path):
     erg = verarbeiten(VORLAGE, tmp_path / "B", ziel)
     assert erg.zeilen == [] and len(erg.ergaenzt) == 1 and len(_eintragungen(ziel)) == 2
     assert any("nicht direkt unter dem Beleg" in h for h in erg.hinweise)
+
+
+def test_alter_verzeichniseintrag_nicht_bei_mehreren_arbeitsmappen(tmp_path):
+    ziel = tmp_path / "a.xlsx"
+    ExcelVorlage(VORLAGE).speichern(ziel, [])
+    (tmp_path / pa.VORSCHAU_ORDNER).mkdir()
+    z = Zeile(1800, date(2026, 1, 21), 30.0, 52.5)
+    alt = {pa._index_schluessel(z.endziffer, z.datum, z.liter, z.preis): [str(tmp_path / "y.pdf"), 2]}
+    (tmp_path / pa.VORSCHAU_ORDNER / pa.INDEX_DATEI).write_text(json.dumps(alt), encoding="utf-8")
+    assert pa.index_finden(ziel, z) == (str(tmp_path / "y.pdf"), 2)
+    ExcelVorlage(VORLAGE).speichern(tmp_path / "b.xlsx", [])
+    assert pa.index_finden(ziel, z) == ("", 0)
