@@ -1393,3 +1393,12 @@ def test_zusatzzeile_eines_anderen_belegs_bekommt_keine_endziffer(tmp_path):
     erg = verarbeiten(VORLAGE, tmp_path / "B", ziel)
     assert [n[1] for n, _ in erg.ergaenzt] == [5]
     assert [(r[0], r[4]) for r in _eintragungen(ziel)][:3] == [(None, 30), (None, "Wäsche"), ("545E", 40)]
+
+
+def test_belegverzeichnis_findet_leere_liter_und_alte_schluessel(tmp_path):
+    ziel = tmp_path / "a.xlsx"
+    pa.index_merken(ziel, [(Zeile("545E", date(2026, 1, 20), "Wäsche", 7.99), tmp_path / "x.pdf", 1)])
+    assert pa.index_finden(ziel, Zeile("545E", date(2026, 1, 20), None, 7.99)) == (str(tmp_path / "x.pdf"), 1)
+    alt = {pa._index_schluessel("1800", date(2026, 1, 21), 30.0, 52.5): [str(tmp_path / "y.pdf"), 2]}
+    (tmp_path / pa.VORSCHAU_ORDNER / pa.INDEX_DATEI).write_text(json.dumps(alt), encoding="utf-8")
+    assert pa.index_finden(ziel, Zeile(1800, date(2026, 1, 21), 30.0, 52.5)) == (str(tmp_path / "y.pdf"), 2)

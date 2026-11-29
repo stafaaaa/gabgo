@@ -382,9 +382,14 @@ def index_merken(ziel: Path, eintraege) -> None:
 
 
 def index_finden(ziel: Path, p) -> tuple[str, int]:
-    v = index_laden(ziel).get(Path(ziel).name.casefold() + "|" +  # je Ziel-Datei, mehrere im selben Ordner möglich
-                              _index_schluessel(p.endziffer, p.datum, p.liter, p.preis))
-    return (str(v[0]), int(v[1])) if isinstance(v, list) and len(v) == 2 else ("", 0)
+    daten = index_laden(ziel)
+    for liter in ([p.liter, "Wäsche"] if p.liter is None else [p.liter]):  # Zusatzzeile einer Vorversion: leer
+        schluessel = _index_schluessel(p.endziffer, p.datum, liter, p.preis)
+        # je Ziel-Datei (mehrere im selben Ordner möglich); ohne Dateinamen: Einträge der ersten Version
+        for v in (daten.get(Path(ziel).name.casefold() + "|" + schluessel), daten.get(schluessel)):
+            if isinstance(v, list) and len(v) == 2:
+                return str(v[0]), int(v[1])
+    return "", 0
 
 
 def _vorschau_pfad(ziel: Path, link: str) -> Path | None:
