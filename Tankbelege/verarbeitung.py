@@ -449,8 +449,23 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
                 vorschau[z.quelle] = ""
                 hinweise.append(f"Bildausschnitt für {z.quelle} nicht erstellt: {exc}")
         return replace(z, vorschau=vorschau[z.quelle])
-    neue = [mit_vorschau(z) for z in neue]
-    ergaenzen = {n: mit_vorschau(z) for n, z in ergaenzen.items()}
+    einzel: dict[str, str] = {}
+
+    def mit_pdf(z: Zeile) -> Zeile:
+        """Spalte H: Link auf das Einzel-PDF der Belegseite in Belege_PDF/ – für jede Zeile, auch ohne Prüfhinweis."""
+        if z.quelle not in quellen:
+            return z
+        datei, nr = quellen[z.quelle]
+        if z.quelle not in einzel:
+            try:
+                einzel[z.quelle] = pruef_assistent.einzel_pdf(ziel, datei, nr)
+            except Exception as exc:
+                einzel[z.quelle] = ""
+                hinweise.append(f"Einzel-PDF für {z.quelle} nicht erstellt: {exc}")
+        monat_text = f"{z.datum:%m.%Y}" if z.datum else Path(datei).stem
+        return replace(z, pdf=einzel[z.quelle], pdf_text=f"{monat_text} – Seite {nr}") if einzel[z.quelle] else z
+    neue = [mit_pdf(mit_vorschau(z)) for z in neue]
+    ergaenzen = {n: mit_pdf(mit_vorschau(z)) for n, z in ergaenzen.items()}
     ergebnis.ergaenzt = list(ergaenzen.items())
 
     pruefe_ziel_frei(ziel)

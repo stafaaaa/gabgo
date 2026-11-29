@@ -8,13 +8,20 @@ def _eigene_einstellungen(tmp_path, monkeypatch):
 
 
 def belegzeilen(ziel):
-    """Zeilen A–H ab Zeile 3 aller Belegblätter: "Eintragungen" (ohne Datum), dann die Monats-Reiter."""
+    """Zeilen ab Zeile 3 aller Belegblätter ("Eintragungen", dann die Monats-Reiter): A–G, Prüfhinweis (Index 7)
+    und Beleg-Link aus H (Index 8)."""
     import re
 
     import openpyxl
     wb = openpyxl.load_workbook(ziel)
     namen = ["Eintragungen"] + sorted(n for n in wb.sheetnames if re.fullmatch(r"\d{4}-\d{2}", n))
-    return [r for n in namen for r in wb[n].iter_rows(min_row=3, max_col=8, values_only=True)]
+    aus = []
+    for n in namen:
+        h = wb[n].cell(1, 8).value == "Beleg (PDF öffnen)"
+        for r in wb[n].iter_rows(min_row=3, max_col=9, values_only=True):
+            r = tuple(r) + (None,) * (9 - len(r))
+            aus.append(r[:7] + ((r[8], r[7]) if h else (r[7], None)))
+    return aus
 
 
 def belegblatt(ziel, name="2026-01"):

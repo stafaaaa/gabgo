@@ -75,12 +75,12 @@ def test_speichern_laesst_vorlage_unveraendert(vorlage, tmp_path):
 
     wb = openpyxl.load_workbook(ziel)
     assert wb.sheetnames == ["Liste KfZ_Fahrer", "Eintragungen", "2026-01"]
-    assert wb["Eintragungen"].tables["Tabelle6"].ref == "A1:H2"
+    assert wb["Eintragungen"].tables["Tabelle6"].ref == "A1:I2"
     ws = wb["2026-01"]
-    assert ws.tables["Tankbelege_2026_01"].ref == "A1:H5"
-    assert ws.max_column == 8
+    assert ws.tables["Tankbelege_2026_01"].ref == "A1:I5"
+    assert ws.max_column == 9
     row2 = [c.value for c in ws[2]]
-    assert row2[0] == 0 and row2[3:] == [None] * 5
+    assert row2[0] == 0 and row2[3:] == [None] * 6
     for r in (3, 4, 5):
         assert ws.cell(r, 2).value == row2[1] and ws.cell(r, 3).value == row2[2]
     assert [ws.cell(4, c).value for c in (1, 5, 6, 7)] == ["545E", "Wäsche", 11.49, None]
@@ -193,8 +193,8 @@ def test_notiz_unterhalb_der_tabelle_bleibt(tmp_path):
     wb = openpyxl.load_workbook(ziel)
     ws = wb["Eintragungen"]  # Notizen bleiben, wo sie waren; der Beleg kommt in den Monats-Reiter
     assert (ws["A3"].value, ws["J3"].value, ws["J10"].value) == (None, "Notiz A", "Notiz B")
-    assert ws.tables["Tabelle6"].ref == "A1:H2"
-    assert wb["2026-01"]["A3"].value == "545E" and wb["2026-01"].tables["Tankbelege_2026_01"].ref == "A1:H3"
+    assert ws.tables["Tabelle6"].ref == "A1:I2"
+    assert wb["2026-01"]["A3"].value == "545E" and wb["2026-01"].tables["Tankbelege_2026_01"].ref == "A1:I3"
 
 
 def test_zapfsaeule_hinter_kennzeichen(vorlage):
@@ -262,7 +262,7 @@ def test_bestehendes_ziel_wird_fortgeschrieben(tmp_path):
     assert VORLAGE.read_bytes() == original
 
     ws = openpyxl.load_workbook(ziel)["2026-01"]
-    assert ws.tables["Tankbelege_2026_01"].ref == "A1:H6"
+    assert ws.tables["Tankbelege_2026_01"].ref == "A1:I6"
     assert [ws.cell(r, 4).value.date() for r in range(3, 7)] == [date(2026, 1, 20)] * 2 + [date(2026, 1, 22)] * 2
     assert ws.cell(6, 2).value == ws.cell(2, 2).value
     protokoll = (tmp_path / "Tanken_pruefung.txt").read_text(encoding="utf-8-sig")

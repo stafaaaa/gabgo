@@ -12,10 +12,11 @@ from pathlib import Path
 import pymupdf
 from PIL import Image, ImageFilter, ImageOps
 
-from excel_vorlage import (ERSTE_DATENZEILE, MONAT_RE, SHEET_EINTRAG, SPALTEN, ExcelVorlage, VorlagenFehler, Zeile,
+from excel_vorlage import (ERSTE_DATENZEILE, LINK_TITEL, MONAT_RE, SHEET_EINTRAG, SPALTEN, ExcelVorlage, VorlagenFehler, Zeile,
                            monat, sicherung_anlegen)
 
 VORSCHAU_ORDNER = "Belege_Vorschau"
+BELEG_PDF_ORDNER = "Belege_PDF"
 VORSCHAU_DPI = 200
 QUELLE_RE = re.compile(r"\(([^()]*(?:\([^()]*\)[^()]*)*), Seite (\d+)\)\s*$")
 
@@ -269,6 +270,7 @@ class PruefZeile:
     hinweis: str
     vorschau: str = ""
     blatt: str = SHEET_EINTRAG
+    beleg: str = ""  # Link in Spalte H auf das Einzel-PDF, z. B. "Belege_PDF/Belege_05_2026_S06.pdf"
 
     def ort(self) -> str:
         return ort_text((self.blatt, self.zeile))
@@ -325,10 +327,12 @@ def gelbe_zeilen(ziel: Path, fertige: bool = False) -> list[PruefZeile]:
     try:
         aus = []
         for blatt in beleg_blaetter(wb):
-            for n, r in enumerate(wb[blatt].iter_rows(min_row=ERSTE_DATENZEILE, max_col=8, values_only=True),
+            h = 8 if wb[blatt].cell(1, 8).value == LINK_TITEL else 7  # Prüfhinweis in I (ältere Dateien: H)
+            for n, r in enumerate(wb[blatt].iter_rows(min_row=ERSTE_DATENZEILE, max_col=9, values_only=True),
                                   ERSTE_DATENZEILE):
-                r = tuple(r) + (None,) * (8 - len(r))
-                text, link = _hinweis_aus_zelle(r[7])
+                r = tuple(r) + (None,) * (9 - len(r))
+                beleg = _hinweis_aus_zelle(r[7])[1] if h == 8 else ""
+                text, link = _hinweis_aus_zelle(r[h])
                 if text.startswith("*") == fertige:
                     continue
                 if fertige:
@@ -336,7 +340,7 @@ def gelbe_zeilen(ziel: Path, fertige: bool = False) -> list[PruefZeile]:
                         continue
                     text, link = "", ""
                 d = r[3].date() if isinstance(r[3], datetime) else r[3] if isinstance(r[3], date) else None
-                aus.append(PruefZeile(n, r[0], d, r[4], r[5], r[6], text, link, blatt))
+                aus.append(PruefZeile(n, r[0], d, r[4], r[5], r[6], text, link, blatt, beleg))
         return aus
     finally:
         wb.close()
@@ -394,6 +398,35 @@ def index_finden(ziel: Path, p) -> tuple[str, int]:
             if isinstance(v, list) and len(v) == 2:
                 return str(v[0]), int(v[1])
     return "", 0
+
+
+def beleg_pdf_pfad(ziel: Path, link: str) -> Path | None:
+    """Nur Links der Form Belege_PDF/<name>.pdf neben der Ziel-Datei."""
+    m = re.fullmatch(rf"{BELEG_PDF_ORDNER}[/\\]([\w.-]+\.pdf)", link or "")
+    return Path(ziel).parent / BELEG_PDF_ORDNER / m.group(1) if m and ".." not in m.group(1) else None
+
+
+def einzel_pdf(ziel: Path, datei: Path, seite: int) -> str:
+    """Seite der Belegdatei (PDF oder Bild) als eigenes PDF in Belege_PDF/ neben der Ziel-Datei; Ergebnis: Link."""
+    ordner = Path(ziel).parent / BELEG_PDF_ORDNER
+    ordner.mkdir(parents=True, exist_ok=True)
+    src = pymupdf.open(datei)
+    try:
+        if not src.is_pdf:
+            src = pymupdf.open("pdf", src.convert_to_pdf())
+        doc = pymupdf.open()
+        doc.insert_pdf(src, from_page=seite - 1, to_page=seite - 1)
+        daten = doc.tobytes(garbage=3, deflate=True)
+    finally:
+        src.close()
+    stamm = re.sub(r"[^\w-]+", "_", Path(datei).stem).strip("_") or "Beleg"
+    name, n = f"{stamm}_S{seite:02d}.pdf", 1
+    while (ordner / name).exists() and (ordner / name).read_bytes() != daten:  # anderer Beleg gleichen Namens
+        n += 1
+        name = f"{stamm}_S{seite:02d}_{n}.pdf"
+    if not (ordner / name).exists():
+        (ordner / name).write_bytes(daten)
+    return f"{BELEG_PDF_ORDNER}/{name}"
 
 
 def _vorschau_pfad(ziel: Path, link: str) -> Path | None:
@@ -518,7 +551,8 @@ def _in_offenem_excel_speichern(ziel: Path, n: int, z: Zeile, fz, pruefen=lambda
                                  f"{Path(ziel).name} in Excel speichern und schließen, dann erneut speichern.")
         ws = wb.Worksheets(blatt)
         d = ws.Range(f"D{n}").Value
-        pruefen(str(ws.Range(f"H{n}").Value or ""), [ws.Range(f"A{n}").Value,
+        h = "I" if ws.Range("H1").Value == LINK_TITEL else "H"
+        pruefen(str(ws.Range(f"{h}{n}").Value or ""), [ws.Range(f"A{n}").Value,
                                                     datetime(d.year, d.month, d.day) if hasattr(d, "year") else d,
                                                     ws.Range(f"E{n}").Value, ws.Range(f"F{n}").Value,
                                                     ws.Range(f"G{n}").Value])
@@ -532,7 +566,7 @@ def _in_offenem_excel_speichern(ziel: Path, n: int, z: Zeile, fz, pruefen=lambda
                     ws.Range(f"{col}{n}").ClearContents()
                 else:
                     ws.Range(f"{col}{n}").Value = v
-            ws.Range(f"H{n}").ClearContents()
+            ws.Range(f"{h}{n}").ClearContents()
             wb.Save()
         except Exception as exc:
             raise VorlagenFehler("Excel nimmt die Änderung gerade nicht an (z. B. weil eine Zelle bearbeitet wird). "
@@ -923,6 +957,9 @@ class PruefFenster:
         self.felder["km"].set("" if km is None else str(int(km)) if isinstance(km, (int, float)) else str(km))
         if self.pos not in self.anzeige:
             quelle = (eintrag.pdf, eintrag.seite) if eintrag else index_finden(self.ziel, p)
+            einzel = beleg_pdf_pfad(self.ziel, p.beleg)
+            if not (quelle[0] and Path(quelle[0]).is_file()) and einzel and einzel.is_file():
+                quelle = (str(einzel), 1)  # Einzel-PDF aus Spalte H
             bild = bild_laden(p, self.ziel, self.belege_ordner, *quelle)
             gemerkt = [m for m in eintrag.marken if isinstance(m, dict)] if eintrag and eintrag.marken else None
             self.anzeige[self.pos] = (bild, gemerkt or markierungen(p, self.ziel, bild))

@@ -6,7 +6,7 @@ Zeilen in eine Kopie der Excel-Vorlage einträgt, je Monat in einen eigenen Reit
 ## Monats-Reiter
 
 Jeder Beleg kommt in den Reiter seines Monats (`2026-01`, `2026-02`, …). Fehlt der Reiter, legt die App ihn als
-Kopie von „Eintragungen“ an (Kopfzeile, Spaltenbreiten, Formate, Formeln für Kfz/Fahrer, Spalte H mit gelber
+Kopie von „Eintragungen“ an (Kopfzeile, Spaltenbreiten, Formate, Formeln für Kfz/Fahrer, Spalte H „Beleg (PDF öffnen)“, Spalte I mit gelber
 Markierung) mit eigener Tabelle `Tankbelege_2026_01`; die Reiter stehen nach Monat sortiert. Gibt es den Reiter
 schon, werden neue Belege unten angehängt. „Eintragungen“ enthält nur noch Belege ohne erkanntes Datum; sie stehen
 gelb in der offenen Prüf-Liste. Sobald ein Datum eingetragen ist (im Prüf-Fenster oder direkt in Excel), zieht die
@@ -87,9 +87,18 @@ Zeile 2, neue Zeilen beginnen ab Zeile 3. Existiert die Ziel-Datei bereits, werd
 letzten belegten Zeile angehängt; Einträge, die dort schon stehen, werden übersprungen.
 Hinweise und Fehler stehen in `<Ziel>_pruefung.txt` (beim Anhängen wird das Protokoll ergänzt).
 Fehlt bei einem Beleg ein Feld oder ist es unsicher gelesen (Endziffer, Datum, Liter, Preis, Kilometerstand),
-wird die Zeile mit allem Erkannten trotzdem eingetragen. In der letzten Spalte H von `Tabelle6` steht dann
+wird die Zeile mit allem Erkannten trotzdem eingetragen. In der letzten Spalte I („Prüfhinweis“) steht dann
 („Prüfhinweis“) z. B. `* Bitte prüfen/vervollständigen: Handschrift/km unsicher (Beleg.pdf, Seite 1)`, und die
-Zeile ist hellgelb markiert. Die Markierung verschwindet, sobald der Hinweis in Spalte H gelöscht wird.
+Zeile ist hellgelb markiert. Die Markierung verschwindet, sobald der Hinweis in Spalte I gelöscht wird.
+**Beleg (PDF öffnen):** Jede Belegseite wird als eigenes PDF in `Belege_PDF\` neben der Ziel-Datei abgelegt
+(z. B. `Belege_05_2026_S06.pdf`). Spalte H jeder Zeile – auch ohne Prüfhinweis – enthält
+`=HYPERLINK("Belege_PDF/Belege_05_2026_S06.pdf";"05.2026 – Seite 6")`. Der Link ist relativ: Excel-Datei und
+`Belege_PDF` müssen im selben Ordner liegen (aus einer Mail oder einem Temp-Ordner geöffnet funktioniert er nicht).
+Ältere Dateien mit dem Prüfhinweis in H bekommen beim nächsten Speichern die neue Spalte H, der Prüfhinweis rückt
+nach I.
+**KI-Anfragen** (OpenRouter, OpenAI, Gemini, Anthropic) haben je Versuch 60 s Frist (lokales Ollama 180 s). Nach
+einem Fehler oder Timeout fragt die App einmal erneut und zuletzt nur mit dem OCR-Text ohne Seitenbild; bei
+falschem API-Key wird nicht wiederholt. Danach geht der Lauf ohne KI weiter.
 Unnötige gelbe Markierungen vermeidet die App so:
 - **Literpreis-Probe:** Ergibt `Preis / Liter` einen Literpreis von 1,35–2,55 € mit einer 9 an der dritten
   Nachkommastelle (z. B. 1,799), gelten Liter und Preis als bestätigt; „Liter/Preis unsicher“ entfällt.
@@ -107,7 +116,7 @@ Unnötige gelbe Markierungen vermeidet die App so:
   Endziffer, bleibt der vollständigere: In einer vorhandenen Zeile ohne Endziffer werden Endziffer und km ergänzt
   und der Prüfhinweis entfernt, statt eine zweite Zeile anzuhängen.
 **Prüfen ohne PDF-Fenster:** Zu jeder gelben Zeile speichert die App die Belegseite als zugeschnittenes Bild
-(200 dpi, ohne weiße Ränder) in `Belege_Vorschau\` neben der Ziel-Datei. Der Prüfhinweis in Spalte H ist ein
+(200 dpi, ohne weiße Ränder) in `Belege_Vorschau\` neben der Ziel-Datei. Der Prüfhinweis in Spalte I ist ein
 Link darauf (`=HYPERLINK("Belege_Vorschau/<Datei>_S<Seite>.png"; "* Bitte prüfen …")`); ein Klick öffnet nur das
 kleine Bild. Der Knopf **„Gelbe Belege korrigieren (N offen)“** öffnet ein schmales Fenster (immer im Vordergrund, rechts am
 Bildschirmrand) mit dem Beleg (Mausrad: Zoom, rechte Maustaste: verschieben, „90° drehen“ für quer liegende Scans) und den Feldern Endziffer, Datum,

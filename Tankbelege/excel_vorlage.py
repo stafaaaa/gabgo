@@ -26,7 +26,9 @@ SPALTEN = ["Endziffer", "Kfz", "Fahrer", "Datum", "Liter", "Preis", "Kilometerst
 WAESCHE = "Wäsche"
 ERSTE_DATENZEILE = 3
 PRUEF_TITEL = "Prüfhinweis"
-PRUEF_FORMEL = 'LEFT($H3,1)="*"'
+LINK_TITEL = "Beleg (PDF öffnen)"  # Spalte H: Link auf das Einzel-PDF der Belegseite; Prüfhinweis in I
+PRUEF_FORMEL = 'LEFT($I3,1)="*"'
+PRUEF_FORMEL_ALT = 'LEFT($H3,1)="*"'
 PRUEF_FARBE = "FFFFF2CC"  # hellgelb
 # Elemente, die im Arbeitsblatt-XML nach <conditionalFormatting> stehen müssen
 NACH_BEDINGT = ("dataValidations", "hyperlinks", "printOptions", "pageMargins", "pageSetup", "headerFooter",
@@ -83,9 +85,11 @@ class Zeile:
     preis: float | None
     kilometerstand: int | None = None
     quelle: str = ""
-    pruefhinweis: str = ""  # Spalte H, z. B. "* Bitte prüfen/vervollständigen: ..."
+    pruefhinweis: str = ""  # Spalte I, z. B. "* Bitte prüfen/vervollständigen: ..."
     vorschau: str = ""  # relativer Link auf den Bildausschnitt, z. B. "Belege_Vorschau/Scan_S1.png"
     zusatz: bool = False  # Zusatzposition (Wäsche, Gas, …) unter der Hauptzeile desselben Belegs
+    pdf: str = ""  # relativer Link auf das Einzel-PDF der Seite, z. B. "Belege_PDF/Belege_05_2026_S06.pdf"
+    pdf_text: str = ""  # angezeigter Text des Links, z. B. "05.2026 – Seite 6"
 
     def key(self):
         liter = self.liter if self.liter is None or isinstance(self.liter, str) else round(float(self.liter), 2)
@@ -177,7 +181,33 @@ class ExcelVorlage:
             self.infos = z.infolist()
             self.parts = {i.filename: z.read(i.filename) for i in self.infos}
         self._locate()
+        self._spalte_h_einfuegen()
         self._read_values()
+
+    def _spalte_h_einfuegen(self):
+        """Ältere Dateien mit dem Prüfhinweis in H: ab H eine Spalte einfügen, H wird „Beleg (PDF öffnen)“."""
+        for b in getattr(self, "blaetter", {}).values():
+            table = self.parts[b.table_part].decode("utf-8")
+            cols = re.findall(r'<tableColumn\b[^>]*?\sname="([^"]*)"', table)
+            if cols != SPALTEN + [PRUEF_TITEL]:
+                continue
+            ids = [int(i) for i in re.findall(r'<tableColumn\b[^>]*?\sid="(\d+)"', table)]
+            link = f'<tableColumn id="{max(ids) + 1}" name="{LINK_TITEL}"/>'
+            table = re.sub(r'(<tableColumn\b[^>]*?\sname="' + PRUEF_TITEL + '")', link + r"\1", table, 1)
+            table = re.sub(r'(<tableColumns\b[^>]*?count=")(\d+)"', lambda m: f'{m.group(1)}{int(m.group(2)) + 1}"',
+                           table, 1)
+            table = re.sub(r'(<(?:table|autoFilter)\b[^>]*?\sref="[A-Z]+\d+:)H(\d+")', r"\1I\2", table)
+            self.parts[b.table_part] = table.encode("utf-8")
+            sheet = self.parts[b.sheet_part].decode("utf-8")
+            sheet = _spalten_verschieben(sheet, 8)
+            kopf = ROW_RE.search(sheet)
+            if kopf and kopf.group(1) == "1":
+                i1 = next((m for m in CELL_RE.finditer(kopf.group(0)) if m.group(1) == "I"), None)
+                stil = (re.search(r'\ss="\d+"', i1.group(3)) or [""])[0] if i1 else ""
+                h1 = f'<c r="H1"{stil} t="inlineStr"><is><t>{escape(LINK_TITEL)}</t></is></c>'
+                zeile = kopf.group(0).replace(i1.group(0), h1 + i1.group(0), 1) if i1 else kopf.group(0)
+                sheet = sheet[:kopf.start()] + zeile + sheet[kopf.end():]
+            self.parts[b.sheet_part] = sheet.encode("utf-8")
 
     # ---------------------------------------------------------- Struktur
     def _rels(self, part: str, parts: dict | None = None) -> dict[str, str]:
@@ -201,7 +231,7 @@ class ExcelVorlage:
             cols = [c.get("name") for c in t.find("m:tableColumns", NS)]
             if name == SHEET_EINTRAG and TABELLE not in (t.get("name"), t.get("displayName")):
                 continue
-            if cols not in (SPALTEN, SPALTEN + [PRUEF_TITEL]):
+            if cols not in (SPALTEN, SPALTEN + [PRUEF_TITEL], SPALTEN + [LINK_TITEL, PRUEF_TITEL]):
                 if name == SHEET_EINTRAG:
                     raise VorlagenFehler(f"Spalten von {TABELLE} weichen ab: {cols}")
                 continue
@@ -371,9 +401,9 @@ class ExcelVorlage:
             if name in geaendert:
                 sheet = self._pruefspalte(sheet, parts, strings)
                 sheet = re.sub(r'(<dimension ref=")[^"]*(")',
-                               lambda m: m.group(1) + _dimension(m.group(0), letzte[name], "H") + m.group(2), sheet, 1)
+                               lambda m: m.group(1) + _dimension(m.group(0), letzte[name], "I") + m.group(2), sheet, 1)
                 table = _pruefspalte_in_tabelle(table)
-                new_ref = f"A1:H{letzte[name]}"
+                new_ref = f"A1:I{letzte[name]}"
                 table = re.sub(r'(<table\b[^>]*?\sref=")[^"]*(")', rf"\g<1>{new_ref}\g<2>", table, 1)
                 table = re.sub(r'(<autoFilter\b[^>]*?\sref=")[^"]*(")', rf"\g<1>{new_ref}\g<2>", table, 1)
             parts[b.sheet_part] = _bereich_erweitern(sheet, liste_ende).encode("utf-8")
@@ -482,12 +512,12 @@ class ExcelVorlage:
                 cells.append(self._value_cell(f"F{n}", z.preis, strings))
             if z.kilometerstand is not None:
                 cells.append(self._value_cell(f"G{n}", z.kilometerstand, strings))
+            if z.pdf:
+                cells.append(self._link_cell(f"H{n}", z.pdf, z.pdf_text or z.pdf, strings))
             if z.pruefhinweis:
-                cells.append(self._pruef_cell(f"H{n}", z, strings))
+                cells.append(self._pruef_cell(f"I{n}", z, strings))
             if n in later:
                 fremd = _fremde_zellen(later.pop(n))
-                if z.pruefhinweis:
-                    fremd = [c for c in fremd if not c.startswith(f'<c r="H{n}"')]
                 attrs = re.match(r"<row ([^>]*?)/?>", rows[n].group(0)).group(1)
                 attrs = " ".join(a for a in re.findall(r'[\w:]+="[^"]*"', attrs)
                                  if a.split("=")[0] not in ("r", "spans", "hidden"))
@@ -638,21 +668,28 @@ class ExcelVorlage:
         """Spalte H "Prüfhinweis" als letzte Spalte von Tabelle6: Überschrift, Breite und hellgelbe Markierung
         (bedingte Formatierung, verschwindet, sobald der Hinweis gelöscht wird)."""
         kopf = ROW_RE.search(sheet)
-        if kopf and kopf.group(1) == "1" and 'r="H1"' not in kopf.group(0) and kopf.group(0).endswith("</row>"):
+        if kopf and kopf.group(1) == "1" and kopf.group(0).endswith("</row>"):
             g1 = next((m for m in CELL_RE.finditer(kopf.group(0)) if m.group(1) == "G"), None)
             stil = (re.search(r'\ss="\d+"', g1.group(3)) or [""])[0] if g1 else ""
-            zeile = kopf.group(0)[:-len("</row>")] + self._value_cell("H1", PRUEF_TITEL, strings, stil) + "</row>"
-            zeile = re.sub(r"^<row [^>]*>", lambda m: _spans_bis_h(m.group(0)), zeile)
-            sheet = sheet[:kopf.start()] + zeile + sheet[kopf.end():]
-        spalte = '<col min="8" max="8" width="70" customWidth="1"/>'
-        cols = re.search(r"<cols>(.*?)</cols>", sheet, re.S)
-        if cols is None:
-            sheet = sheet.replace("<sheetData", f"<cols>{spalte}</cols><sheetData", 1)
-        else:
+            neu = "".join(self._value_cell(f"{c}1", titel, strings, stil)
+                          for c, titel in (("H", LINK_TITEL), ("I", PRUEF_TITEL)) if f'r="{c}1"' not in kopf.group(0))
+            if neu:
+                zellen = [m.group(0) for m in CELL_RE.finditer(kopf.group(0))] + [
+                    m.group(0) for m in CELL_RE.finditer(neu)]
+                start = re.match(r"<row [^>]*>", kopf.group(0)).group(0)
+                zeile = _spans_bis_h(start) + "".join(sorted(zellen, key=lambda c: _col_nr(
+                    re.match(r'<c r="([A-Z]+)', c).group(1)))) + "</row>"
+                sheet = sheet[:kopf.start()] + zeile + sheet[kopf.end():]
+        for nr, breite in ((8, 22), (9, 70)):
+            spalte = f'<col min="{nr}" max="{nr}" width="{breite}" customWidth="1"/>'
+            cols = re.search(r"<cols>(.*?)</cols>", sheet, re.S)
+            if cols is None:
+                sheet = sheet.replace("<sheetData", f"<cols>{spalte}</cols><sheetData", 1)
+                continue
             bereiche = [(int(a), int(b)) for a, b in re.findall(r'<col\b[^>]*?min="(\d+)"[^>]*?max="(\d+)"', cols.group(1))]
-            if not any(a <= 8 <= b for a, b in bereiche):
+            if not any(a <= nr <= b for a, b in bereiche):
                 danach = next((m for m in re.finditer(r'<col\b[^>]*?min="(\d+)"[^>]*/>', cols.group(1))
-                               if int(m.group(1)) > 8), None)
+                               if int(m.group(1)) > nr), None)
                 innen = cols.group(1)
                 innen = innen[:danach.start()] + spalte + innen[danach.start():] if danach else innen + spalte
                 sheet = sheet[:cols.start()] + f"<cols>{innen}</cols>" + sheet[cols.end():]
@@ -660,7 +697,7 @@ class ExcelVorlage:
             return sheet
         dxf = self._gelb_dxf(parts)
         prio = max([int(p) for p in re.findall(r'<cfRule\b[^>]*?priority="(\d+)"', sheet)] + [0]) + 1
-        regel = (f'<conditionalFormatting sqref="A{ERSTE_DATENZEILE}:H1048576"><cfRule type="expression" '
+        regel = (f'<conditionalFormatting sqref="A{ERSTE_DATENZEILE}:I1048576"><cfRule type="expression" '
                  f'dxfId="{dxf}" priority="{prio}"><formula>{escape(PRUEF_FORMEL)}</formula></cfRule>'
                  "</conditionalFormatting>")
         letzte = list(re.finditer(r"</conditionalFormatting>", sheet))
@@ -691,7 +728,8 @@ class ExcelVorlage:
         return idx
 
     def _zeile_ergaenzen(self, row_xml: str, n: int, z: Zeile, strings, date_style: int, voll: bool = False) -> str:
-        """voll=False: Endziffer, fehlenden km und Prüfhinweis ergänzen; voll=True: A und D–H ersetzen."""
+        """voll=False: Endziffer, fehlenden km und Prüfhinweis ergänzen; voll=True: A und D–I ersetzen
+        (H nur, wenn ein Beleg-PDF bekannt ist)."""
         zellen = {m.group(1): m for m in CELL_RE.finditer(row_xml)}
         def stil(col):
             return (re.search(r'\ss="\d+"', zellen[col].group(3)) or [""])[0] if col in zellen else ""
@@ -699,7 +737,9 @@ class ExcelVorlage:
             return None if v in (None, "") else self._value_cell(f"{col}{n}", v, strings, stil(col))
         fz = self.endziffer_bekannt(z.endziffer) if z.endziffer not in (None, "") else None
         neu = {"A": wert("A", fz.endziffer if fz else z.endziffer),
-               "H": self._pruef_cell(f"H{n}", z, strings, stil("H")) if z.pruefhinweis else None}
+               "I": self._pruef_cell(f"I{n}", z, strings, stil("I")) if z.pruefhinweis else None}
+        if z.pdf:
+            neu["H"] = self._link_cell(f"H{n}", z.pdf, z.pdf_text or z.pdf, strings, stil("H"))
         for col, idx in (("B", 1), ("C", 2)):
             f = re.search(r"<f>(.*?)</f>", (zellen[col].group(4) or "") if col in zellen else "", re.S)
             if f:
@@ -721,6 +761,11 @@ class ExcelVorlage:
                 alle[c] = x
         kopf = _spans_bis_h(re.match(r"<row [^>]*?(?=/?>)", row_xml).group(0)) + ">"
         return kopf + "".join(alle[c] for c in sorted(alle, key=_col_nr)) + "</row>"
+
+    def _link_cell(self, ref: str, ziel: str, text: str, strings, style: str = "") -> str:
+        """=HYPERLINK("Belege_PDF/…pdf";"05.2026 – Seite 6") – relativ zur Excel-Datei."""
+        formel = f'HYPERLINK("{ziel.replace(chr(34), "")}","{text.replace(chr(34), "")}")'
+        return f'<c r="{ref}"{style} t="str"><f>{escape(formel)}</f><v>{escape(text)}</v></c>'
 
     def _pruef_cell(self, ref: str, z: Zeile, strings, style: str = "") -> str:
         """Prüfhinweis; mit Bildausschnitt als HYPERLINK-Formel, damit ein Klick nur das kleine Bild öffnet."""
@@ -766,8 +811,34 @@ def _col_nr(col: str) -> int:
 
 
 def _fremde_zellen(row_xml: str) -> list[str]:
-    """Zellen rechts der Tabelle (ab Spalte H) – gehören nicht zu Tabelle6."""
-    return [m.group(0) for m in CELL_RE.finditer(row_xml) if _col_nr(m.group(1)) > 7]
+    """Zellen rechts der Tabelle (ab Spalte J) – gehören nicht zur Belegtabelle."""
+    return [m.group(0) for m in CELL_RE.finditer(row_xml) if _col_nr(m.group(1)) > 9]
+
+
+def _col_name(n: int) -> str:
+    s = ""
+    while n:
+        n, r = divmod(n - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
+def _spalten_verschieben(sheet: str, ab: int) -> str:
+    """Spalte einfügen: Zellen, Spaltenbreiten, Bezüge der bedingten Formatierung u. Ä. ab Spalte ab eins nach rechts."""
+    def ref(m):
+        nr = _col_nr(m.group(2))
+        return m.group(1) + (_col_name(nr + 1) if nr >= ab else m.group(2)) + m.group(3)
+    sheet = re.sub(r'(<c r=")([A-Z]+)(\d+")', ref, sheet)
+    sheet = re.sub(r'(<col\b[^>]*?)min="(\d+)"([^>]*?)max="(\d+)"',
+                   lambda m: f'{m.group(1)}min="{int(m.group(2)) + (int(m.group(2)) >= ab)}"{m.group(3)}'
+                             f'max="{int(m.group(4)) + (int(m.group(4)) >= ab)}"', sheet)
+    def bereich(m):
+        return re.sub(r"(\$?)([A-Z]{1,3})(\$?\d+)", lambda r: r.group(1) + (
+            _col_name(_col_nr(r.group(2)) + 1) if _col_nr(r.group(2)) >= ab else r.group(2)) + r.group(3), m.group(0))
+    sheet = re.sub(r'(?:sqref|ref)="[^"]*"', bereich, sheet)
+    sheet = sheet.replace(escape(PRUEF_FORMEL_ALT), escape(PRUEF_FORMEL)).replace(PRUEF_FORMEL_ALT, PRUEF_FORMEL)
+    return re.sub(r'spans="(\d+):(\d+)"', lambda m: f'spans="{m.group(1)}:{int(m.group(2)) + (int(m.group(2)) >= ab)}"',
+                  sheet)
 
 
 LISTE_BEREICH = re.compile(r"((?:'|&apos;)?Liste KfZ_Fahrer(?:'|&apos;)?!\$?A\$?2:\$?C\$?)(\d+)")
@@ -781,17 +852,20 @@ def _bereich_erweitern(xml: str, letzte_zeile: int) -> str:
 
 
 def _pruefspalte_in_tabelle(table: str) -> str:
-    """Tabelle6 um die Spalte "Prüfhinweis" erweitern, damit Sortieren und Filtern H mitnehmen."""
-    if f'name="{PRUEF_TITEL}"' in table:
-        return table
-    ids = [int(i) for i in re.findall(r'<tableColumn\b[^>]*?\sid="(\d+)"', table)]
-    spalte = f'<tableColumn id="{max(ids + [0]) + 1}" name="{PRUEF_TITEL}"/>'
-    table = re.sub(r'(<tableColumns\b[^>]*?count=")(\d+)"', lambda m: f'{m.group(1)}{int(m.group(2)) + 1}"', table, 1)
-    return table.replace("</tableColumns>", spalte + "</tableColumns>", 1)
+    """Belegtabelle um „Beleg (PDF öffnen)“ (H) und „Prüfhinweis“ (I) erweitern, damit Sortieren/Filtern sie mitnehmen."""
+    for titel in (LINK_TITEL, PRUEF_TITEL):
+        if f'name="{titel}"' in table:
+            continue
+        ids = [int(i) for i in re.findall(r'<tableColumn\b[^>]*?\sid="(\d+)"', table)]
+        spalte = f'<tableColumn id="{max(ids + [0]) + 1}" name="{titel}"/>'
+        table = re.sub(r'(<tableColumns\b[^>]*?count=")(\d+)"', lambda m: f'{m.group(1)}{int(m.group(2)) + 1}"',
+                       table, 1)
+        table = table.replace("</tableColumns>", spalte + "</tableColumns>", 1)
+    return table
 
 
 def _spans_bis_h(attrs: str) -> str:
-    return re.sub(r'spans="(\d+):(\d+)"', lambda m: f'spans="{m.group(1)}:{max(int(m.group(2)), 8)}"', attrs)
+    return re.sub(r'spans="(\d+):(\d+)"', lambda m: f'spans="{m.group(1)}:{max(int(m.group(2)), 9)}"', attrs)
 
 
 def _dimension(tag: str, last_row: int, min_col: str = "G") -> str:

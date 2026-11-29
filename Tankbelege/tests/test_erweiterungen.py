@@ -374,7 +374,7 @@ def _eintragungen(ziel):
     return belegzeilen(ziel)
 
 
-def test_pruefhinweis_in_spalte_h_und_gelb(tmp_path):
+def test_pdf_link_in_h_pruefhinweis_in_i_und_gelb(tmp_path):
     belege = tmp_path / "B"
     _pdf(belege, "a.pdf", "Diesel 40,00 l 70,00\n1,750 €/l\nSumme 70,00\n20.01.2026\nKennzeichen GE EL 1800")
     ziel = tmp_path / "z.xlsx"
@@ -385,9 +385,12 @@ def test_pruefhinweis_in_spalte_h_und_gelb(tmp_path):
         "* Bitte prüfen/vervollständigen: Handschrift/km fehlt oder unleserlich (a.pdf, Seite 1)",
         "Belege_Vorschau/a_S1.png")
     ws = belegblatt(ziel)
-    assert ws["H1"].value == "Prüfhinweis" and ws.tables["Tankbelege_2026_01"].ref == "A1:H3"
+    assert (ws["H1"].value, ws["I1"].value) == ("Beleg (PDF öffnen)", "Prüfhinweis")
+    assert ws.tables["Tankbelege_2026_01"].ref == "A1:I3"
+    assert ws["H3"].value == '=HYPERLINK("Belege_PDF/a_S01.pdf","01.2026 – Seite 1")'
+    assert (tmp_path / "Belege_PDF" / "a_S01.pdf").is_file() and zeile[8] == ws["H3"].value
     regeln = [r for cf in ws.conditional_formatting for r in cf.rules]
-    assert [r.formula for r in regeln] == [['LEFT($H3,1)="*"']]
+    assert [r.formula for r in regeln] == [['LEFT($I3,1)="*"']]
     assert regeln[0].dxf.fill.bgColor.rgb == "FFFFF2CC"
     assert "Mit Prüfhinweis (gelb):    1 Zeilen" in erg.zusammenfassung()
     _pdf(belege, "b.pdf", "Super 30,00 l 52,50\n1,750 €/l\nSumme 52,50\n21.01.2026\nKennzeichen GE EL 1800")
@@ -403,13 +406,13 @@ def test_vollstaendiger_beleg_ohne_pruefhinweis(tmp_path):
     verarbeiten(VORLAGE, belege, ziel)
     assert _eintragungen(ziel)[0][7] is None
     ws = belegblatt(ziel)
-    assert ws["H1"].value == "Prüfhinweis" and len(list(ws.conditional_formatting)) == 1
+    assert ws["I1"].value == "Prüfhinweis" and len(list(ws.conditional_formatting)) == 1
     t = ws.tables["Tankbelege_2026_01"]
-    assert t.ref == "A1:H3" and [c.name for c in t.tableColumns][-2:] == ["Kilometerstand", "Prüfhinweis"]
+    assert t.ref == "A1:I3" and [c.name for c in t.tableColumns][-2:] == ["Beleg (PDF öffnen)", "Prüfhinweis"]
     assert ws["B3"].value.startswith("=VLOOKUP")
-    verarbeiten(VORLAGE, belege, ziel)  # Zieldatei mit 8 Spalten wird weitergeführt
+    verarbeiten(VORLAGE, belege, ziel)  # Zieldatei mit 9 Spalten wird weitergeführt
     t = belegblatt(ziel).tables["Tankbelege_2026_01"]
-    assert len(t.tableColumns) == 8 and t.tableColumns[-1].id == 8
+    assert len(t.tableColumns) == 9 and t.tableColumns[-1].id == 9
 
 
 def test_fehlende_endziffer_wird_mit_hinweis_eingetragen(tmp_path):
@@ -610,7 +613,7 @@ def test_vorhandene_zeile_ohne_endziffer_wird_ergaenzt(tmp_path):
     (zeile,) = _eintragungen(ziel)
     assert (zeile[0], zeile[4], zeile[5], zeile[6], zeile[7] or None) == (1800, 40.0, 71.96, 5000, None)
     ws = belegblatt(ziel)
-    assert ws["B3"].value.startswith("=VLOOKUP") and ws.tables["Tankbelege_2026_01"].ref == "A1:H3"
+    assert ws["B3"].value.startswith("=VLOOKUP") and ws.tables["Tankbelege_2026_01"].ref == "A1:I3"
     assert "In Zeilen ohne Endziffer ergänzt: Reiter 2026-01, Zeile 3" in erg.zusammenfassung()
     assert verarbeiten(VORLAGE, belege, ziel).zeilen == []
 
@@ -626,9 +629,9 @@ def test_bildausschnitt_und_link_in_spalte_h(tmp_path):
     with Image.open(bild) as im:
         assert im.width < 900 and im.height < 600  # A4 bei 200 dpi wäre 1654 x 2339, zugeschnitten auf den Text
     ws = belegblatt(ziel)
-    assert ws["H3"].value.startswith(f'=HYPERLINK("Belege_Vorschau/{name}","* Bitte prüfen')
+    assert ws["I3"].value.startswith(f'=HYPERLINK("Belege_Vorschau/{name}","* Bitte prüfen')
     regeln = [r for cf in ws.conditional_formatting for r in cf.rules]
-    assert [r.formula for r in regeln] == [['LEFT($H3,1)="*"']]
+    assert [r.formula for r in regeln] == [['LEFT($I3,1)="*"']]
     (p,) = pa.gelbe_zeilen(ziel)
     assert p.zeile == 3 and p.vorschau == f"Belege_Vorschau/{name}" and p.quelle() == ("Scan März.pdf", 1)
     assert pa.bild_laden(p, ziel, None).size == Image.open(bild).size
@@ -687,7 +690,7 @@ def test_pruef_assistent_speichert_zeile_und_entfernt_gelb(tmp_path):
         ("545E", date(2026, 1, 20), 40.0, 71.96, 11900, None)
     assert [p.zeile for p in pa.gelbe_zeilen(ziel)] == [4]
     ws = belegblatt(ziel)
-    assert ws["B3"].value.startswith("=VLOOKUP") and ws.tables["Tankbelege_2026_01"].ref == "A1:H4"
+    assert ws["B3"].value.startswith("=VLOOKUP") and ws.tables["Tankbelege_2026_01"].ref == "A1:I4"
     assert ws["D3"].number_format == ws["D4"].number_format
     wb = openpyxl.load_workbook(ziel, data_only=True)
     assert wb["2026-01"]["B3"].value == "GE EL 545E"
@@ -1434,3 +1437,21 @@ def test_gleich_teure_zusatzposition_eines_anderen_belegs_bleibt_erhalten(tmp_pa
     _pdf(tmp_path / "B", "a.pdf", "Diesel 40,00 l 70,00\n1,750 €/l\nAdBlue 7,99\nSumme 77,99" + FUSS)
     erg = verarbeiten(VORLAGE, tmp_path / "B", ziel)
     assert [(z.endziffer, z.liter, z.preis) for _, z in erg.zeilen] == [("545E", "Wäsche", 7.99)]
+
+
+def test_alte_datei_mit_pruefhinweis_in_h_bekommt_link_spalte(tmp_path):
+    import shutil
+    ziel = tmp_path / "alt.xlsx"
+    shutil.copy(Path(__file__).parent / "daten" / "alte_datei_pruefhinweis_in_h.xlsx", ziel)
+    _pdf(tmp_path / "B", "c.pdf", "Diesel 20,00 l 35,98\n1,799 €/l\nSumme 35,98\n22.01.2026\nKennzeichen GE EL 1800\n"
+                                  "Kilometerstand 7000")
+    erg = verarbeiten(VORLAGE, tmp_path / "B", ziel)
+    assert [n for n, _ in erg.zeilen] == [("2026-01", 5)]
+    ws = belegblatt(ziel)
+    assert [c.value for c in ws[1]][7:9] == ["Beleg (PDF öffnen)", "Prüfhinweis"]
+    assert ws.tables["Tankbelege_2026_01"].ref == "A1:I5"
+    assert ws["H4"].value is None and ws["I4"].value.startswith("* Bitte prüfen")
+    assert ws["H5"].value == '=HYPERLINK("Belege_PDF/c_S01.pdf","01.2026 – Seite 1")' and ws["I5"].value is None
+    assert [r.formula for cf in ws.conditional_formatting for r in cf.rules] == [['LEFT($I3,1)="*"']]
+    (gelb,) = pa.gelbe_zeilen(ziel)
+    assert (gelb.blatt, gelb.zeile, gelb.liter) == ("2026-01", 4, 30.0) and gelb.hinweis.startswith("* Bitte")

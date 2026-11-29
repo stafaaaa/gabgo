@@ -35,11 +35,11 @@ def test_belege_kommen_in_monats_reiter(tmp_path):
     assert wb.sheetnames == ["Liste KfZ_Fahrer", "Eintragungen", "2026-01", "2026-03"]
     ws = wb["2026-03"]
     assert [c.value for c in ws[1]] == ["Endziffer", "Kfz", "Fahrer", "Datum", "Liter", "Preis", "Kilometerstand",
-                                        "Prüfhinweis"]
+                                        "Beleg (PDF öffnen)", "Prüfhinweis"]
     assert ws["B3"].value.startswith("=VLOOKUP(Tankbelege_2026_03[[#This Row],[Endziffer]]")
     assert ws["D3"].number_format == wb["2026-01"]["D3"].number_format and ws["D3"].is_date
-    assert ws.tables["Tankbelege_2026_03"].ref == "A1:H3"
-    assert [r.formula for cf in ws.conditional_formatting for r in cf.rules] == [['LEFT($H3,1)="*"']]
+    assert ws.tables["Tankbelege_2026_03"].ref == "A1:I3"
+    assert [r.formula for cf in ws.conditional_formatting for r in cf.rules] == [['LEFT($I3,1)="*"']]
     # späterer Stapel: Februar kommt sortiert dazwischen, Januar wird unten fortgeschrieben
     _pdf(belege, "c.pdf", _beleg("10.02.2026"))
     _pdf(belege, "d.pdf", _beleg("25.01.2026", "1800", "41,00", "71,75"))
@@ -78,11 +78,11 @@ def test_vorhandene_eintragungen_ziehen_einmalig_um(tmp_path):
     assert erg.zeilen == [] and erg.duplikate == 2  # derselbe Beleg aus dem früheren Import
     assert any("2 vorhandene Zeilen" in h and "Monats-Reiter verschoben" in h for h in erg.hinweise)
     wb = openpyxl.load_workbook(ziel)
-    assert wb["Eintragungen"].max_row == 2 and wb["Eintragungen"].tables["Tabelle6"].ref == "A1:H2"
+    assert wb["Eintragungen"].max_row == 2 and wb["Eintragungen"].tables["Tabelle6"].ref == "A1:I2"
     ws = wb["2026-01"]
     assert [(r[0], r[4], r[5]) for r in ws.iter_rows(min_row=3, values_only=True)] == \
         [("545E", 56.37, 101.41), ("545E", "Wäsche", 11.49)]
-    assert ws["B4"].value.startswith("=VLOOKUP(Tankbelege_2026_01[") and ws.tables["Tankbelege_2026_01"].ref == "A1:H4"
+    assert ws["B4"].value.startswith("=VLOOKUP(Tankbelege_2026_01[") and ws.tables["Tankbelege_2026_01"].ref == "A1:I4"
     with zipfile.ZipFile(ziel) as z:  # alle Teile wohlgeformt, auch nach Speichern mit anderen Programmen
         for name in z.namelist():
             if name.endswith((".xml", ".rels")):
@@ -106,7 +106,7 @@ def test_ohne_datum_bleibt_in_eintragungen_und_zieht_nach_korrektur_um(tmp_path)
                        umgezogen=umgezogen)
     assert umgezogen == {("Eintragungen", 3): ("2026-02", 3), ("Eintragungen", 4): ("Eintragungen", 3)}
     wb = openpyxl.load_workbook(ziel)
-    assert wb["2026-02"]["D3"].value.date() == date(2026, 2, 5) and wb["2026-02"]["H3"].value is None
+    assert wb["2026-02"]["D3"].value.date() == date(2026, 2, 5) and wb["2026-02"]["I3"].value is None
     assert wb["Eintragungen"]["F3"].value == 52.5 and wb["Eintragungen"]["A4"].value is None
     (rest,) = ol.abgleichen()  # die nachgerückte Zeile wird in der Prüf-Liste nachgeführt
     assert (rest.blatt, rest.zeile, rest.id) == ("Eintragungen", 3, zweite.id)
@@ -114,7 +114,7 @@ def test_ohne_datum_bleibt_in_eintragungen_und_zieht_nach_korrektur_um(tmp_path)
     pa.zeile_speichern(ziel, p.zeile, pa.werte_lesen("1800", "06.02.2026", "30", "52,50", "5100"), erwartet=p)
     assert ol.abgleichen() == [] and [r[5] for r in belegzeilen(ziel)] == \
         [70.0, 70.0, 52.5]
-    assert openpyxl.load_workbook(ziel)["Eintragungen"].tables["Tabelle6"].ref == "A1:H2"
+    assert openpyxl.load_workbook(ziel)["Eintragungen"].tables["Tabelle6"].ref == "A1:I2"
 
 
 def test_datum_in_anderen_monat_korrigiert(tmp_path):
@@ -129,7 +129,7 @@ def test_datum_in_anderen_monat_korrigiert(tmp_path):
                        umgezogen=umgezogen)
     assert umgezogen == {("2026-01", 3): ("2026-02", 3), ("2026-01", 4): ("2026-01", 3)}
     wb = openpyxl.load_workbook(ziel)
-    assert wb["2026-01"]["A3"].value == 390 and wb["2026-01"].tables["Tankbelege_2026_01"].ref == "A1:H3"
+    assert wb["2026-01"]["A3"].value == 390 and wb["2026-01"].tables["Tankbelege_2026_01"].ref == "A1:I3"
     assert wb["2026-02"]["A3"].value == 1800
 
 
@@ -226,7 +226,7 @@ def test_geloeschtes_datum_zieht_nach_eintragungen(tmp_path):
     pa.zeile_speichern(ziel, p.zeile, pa.werte_lesen("1800", "", "40", "70", ""), erwartet=p, umgezogen=umgezogen)
     assert umgezogen == {("2026-01", 3): ("Eintragungen", 3)}
     wb = openpyxl.load_workbook(ziel)
-    assert wb["Eintragungen"]["A3"].value == 1800 and wb["2026-01"].tables["Tankbelege_2026_01"].ref == "A1:H2"
+    assert wb["Eintragungen"]["A3"].value == 1800 and wb["2026-01"].tables["Tankbelege_2026_01"].ref == "A1:I2"
 
 
 def test_fremdes_monatsblatt_nicht_in_pruefliste(tmp_path):
