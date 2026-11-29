@@ -55,7 +55,7 @@ def test_liste_sammelt_ueber_stapel_und_ziel_dateien(tmp_path):
     verarbeiten(VORLAGE, b1, z1)  # gleicher Stapel nochmal: keine Doppel, fehlender PDF-Pfad ergänzt
     assert len(ol.laden()) == 3 and ol.laden()[0].pdf == str((b1 / "s1.pdf").resolve())
     roh = json.loads(ol.pfad().read_text("utf-8"))  # „Neustart“: alles steht in der Datei
-    assert [r["id"] for r in roh] == [x.id for x in liste]
+    assert [r["id"] for r in roh["offen"]] == [x.id for x in liste]
 
 
 def test_korrigierte_zeilen_fallen_weg_andere_bleiben(tmp_path):
@@ -133,3 +133,41 @@ def test_gemeinsames_pruef_fenster(tmp_path):
 ])
 def test_quelle_auch_mit_klammern_im_dateinamen(hinweis, quelle):
     assert pa.PruefZeile(3, None, None, None, None, None, hinweis).quelle() == quelle
+
+
+def test_abgleich_mit_excel_werten(tmp_path):
+    z1 = tmp_path / "eins.xlsx"
+    _stapel(tmp_path, "s1", OHNE_KZ, z1)
+    (e,) = ol.laden()
+    p = pa.PruefZeile(e.zeile, None, pa.date(2026, 1, 20), 40, 71.96, 12000, e.hinweis)  # 40,0 als 40, km neu
+    assert ol._schluessel(p) == e.schluessel()
+    with ol._gesperrt():
+        pass
+    import openpyxl
+    wb = openpyxl.load_workbook(z1)
+    wb["Eintragungen"]["G3"] = 12000  # km in Excel korrigiert, Prüfhinweis noch stehen gelassen
+    wb.save(z1)
+    (e,) = ol.abgleichen()
+    assert e.km == 12000 and e.pruefzeile().kilometerstand == 12000
+
+
+def test_neue_ziel_datei_nur_einmal_erfasst(tmp_path):
+    z1 = tmp_path / "eins.xlsx"
+    _stapel(tmp_path, "s1", OHNE_KZ, z1)
+    assert ol.erfasst(z1) and not ol.erfasst(tmp_path / "alt.xlsx")
+    ol.leeren()
+    assert ol.erfasst(z1)  # nach „Liste leeren“ nicht von selbst wieder aufnehmen
+
+
+def test_sperre_gegen_zweite_instanz(tmp_path):
+    sperre = ol.pfad().with_name(ol.pfad().name + ".lock")
+    sperre.parent.mkdir(parents=True)
+    sperre.touch()
+    with pytest.raises(OSError, match="gesperrt"):
+        with ol._gesperrt(warten=0.2):
+            pass
+    import os
+    os.utime(sperre, (0, 0))  # verwaiste Sperre
+    with ol._gesperrt(warten=0.2):
+        assert sperre.exists()
+    assert not sperre.exists()

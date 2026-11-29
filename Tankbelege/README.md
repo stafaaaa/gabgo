@@ -85,7 +85,7 @@ Der Knopf zeigt die Gesamtzahl und öffnet alle offenen Belege nacheinander; jed
 und Zeile gespeichert und danach aus der Liste entfernt. „Überspringen“ lässt ihn in der Liste. Hat man eine
 Zeile direkt in Excel korrigiert oder die Tabelle sortiert, gleicht die App das beim Öffnen ab. „Liste leeren“
 verwirft alle Einträge (z. B. alte Tests); die Prüfhinweise in Excel bleiben dabei stehen. Gelbe Zeilen aus
-Importen vor dieser Version übernimmt die App beim ersten Start aus der eingestellten Ziel-Datei.
+Importen vor dieser Version übernimmt die App einmalig, sobald die Ziel-Datei eingestellt ist.
 Während eines Imports liegt neben der Ziel-Datei eine Sperrdatei `<Ziel>.xlsx.lock`. Ein zweiter Import in
 dieselbe Datei bricht dann mit einem Hinweis ab, statt Einträge zu überschreiben. Eine von einem abgestürzten
 Import liegen gebliebene Sperre wird nach 10 Minuten ohne Lebenszeichen automatisch entfernt.

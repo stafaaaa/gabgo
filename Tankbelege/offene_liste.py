@@ -9,7 +9,9 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from pathlib import Path
@@ -56,45 +58,89 @@ class OffenerBeleg:
 
 
 def _schluessel(p: pa.PruefZeile) -> tuple:
-    def norm(v):
-        return f"{v:.3f}" if isinstance(v, float) else "" if v is None else str(v)
-    return (p.hinweis, norm(p.endziffer), p.datum.isoformat() if p.datum else "", norm(p.liter), norm(p.preis))
+    def norm(v):  # Excel speichert 40,0 als 40
+        return f"{float(v):.3f}" if isinstance(v, (int, float)) and not isinstance(v, bool) else \
+            "" if v is None else str(v)
+    return (p.hinweis, "" if p.endziffer is None else str(p.endziffer), p.datum.isoformat() if p.datum else "", norm(p.liter), norm(p.preis))
 
 
-def laden() -> list[OffenerBeleg]:
+@contextmanager
+def _gesperrt(warten: float = 15.0):
+    """Liste exklusiv lesen und schreiben – auch gegenüber einer zweiten App-Instanz (Sperrdatei)."""
+    with _SPERRE:
+        sperre = pfad().with_name(pfad().name + ".lock")
+        sperre.parent.mkdir(parents=True, exist_ok=True)
+        ende = time.monotonic() + warten
+        while True:
+            try:
+                os.close(os.open(sperre, os.O_WRONLY | os.O_CREAT | os.O_EXCL))
+                break
+            except FileExistsError:
+                try:
+                    if time.time() - sperre.stat().st_mtime > 120:  # Rest einer abgestürzten Instanz
+                        sperre.unlink(missing_ok=True)
+                        continue
+                except OSError:
+                    pass
+                if time.monotonic() > ende:
+                    raise OSError(f"{pfad().name} ist gerade gesperrt – bitte gleich noch einmal versuchen.")
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            sperre.unlink(missing_ok=True)
+
+
+def _lesen() -> tuple[list[OffenerBeleg], list[str]]:
     try:
         roh = json.loads(pfad().read_text("utf-8"))
     except (OSError, ValueError):
-        return []
+        return [], []
+    if isinstance(roh, list):
+        roh = {"offen": roh}
+    if not isinstance(roh, dict):
+        return [], []
     felder = set(OffenerBeleg.__dataclass_fields__)
     aus = []
-    for e in roh if isinstance(roh, list) else []:
+    for e in roh.get("offen") or []:
         try:
             aus.append(OffenerBeleg(**{k: v for k, v in e.items() if k in felder}))
-        except TypeError:
+        except (TypeError, AttributeError):
             continue
-    return aus
+    ziele = [z for z in roh.get("ziele") or [] if isinstance(z, str)]
+    return aus, ziele
 
 
-def speichern(liste: list[OffenerBeleg]) -> None:
+def laden() -> list[OffenerBeleg]:
+    return _lesen()[0]
+
+
+def erfasst(ziel: Path) -> bool:
+    """Wurden die gelben Zeilen dieser Ziel-Datei schon einmal in die Liste übernommen?"""
+    return str(Path(ziel).resolve()) in _lesen()[1]
+
+
+def _schreiben(liste: list[OffenerBeleg], ziele: list[str]) -> None:
     p = pfad()
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps([asdict(e) for e in liste], ensure_ascii=False, indent=1), "utf-8")
+    tmp.write_text(json.dumps({"offen": [asdict(e) for e in liste], "ziele": ziele}, ensure_ascii=False, indent=1),
+                   "utf-8")
     tmp.replace(p)
 
 
 def leeren() -> int:
     """Alle Einträge verwerfen (z. B. alte Test-Einträge); die Prüfhinweise in Excel bleiben stehen."""
-    with _SPERRE:
-        n = len(laden())
-        speichern([])
-        return n
+    with _gesperrt():
+        liste, ziele = _lesen()
+        _schreiben([], ziele)
+        return len(liste)
 
 
 def entfernen(eintrag_id: str) -> None:
-    with _SPERRE:
-        speichern([e for e in laden() if e.id != eintrag_id])
+    with _gesperrt():
+        liste, ziele = _lesen()
+        _schreiben([e for e in liste if e.id != eintrag_id], ziele)
 
 
 def _zuordnen(eintraege: list[OffenerBeleg], zeilen: list[pa.PruefZeile]) -> dict[str, pa.PruefZeile]:
@@ -128,9 +174,9 @@ def aufnehmen(ziel: Path, belege_ordner: Path | None = None, pdfs: dict | None =
     (korrigierte fallen weg, verschobene bekommen die neue Zeilennummer). Andere Ziel-Dateien bleiben unberührt.
     pdfs: {(Dateiname, Seite): Pfad} aus dem gerade gelaufenen Import; neue=False: nur abgleichen."""
     ziel = Path(ziel).resolve()
-    zeilen = pa.gelbe_zeilen(ziel)
-    with _SPERRE:
-        liste = laden()
+    with _gesperrt():  # Excel erst unter der Sperre lesen, sonst fehlen Zeilen eines gerade fertigen Imports
+        zeilen = pa.gelbe_zeilen(ziel)
+        liste, ziele = _lesen()
         eigene = [e for e in liste if Path(e.ziel) == ziel]
         treffer = _zuordnen(eigene, zeilen)
         behalten = []
@@ -138,8 +184,9 @@ def aufnehmen(ziel: Path, belege_ordner: Path | None = None, pdfs: dict | None =
             if Path(e.ziel) != ziel:
                 behalten.append(e)
             elif e.id in treffer:
-                e.zeile = treffer[e.id].zeile
-                e.vorschau = treffer[e.id].vorschau or e.vorschau
+                t = treffer[e.id]  # Werte außerhalb des Abgleichs (km) können in Excel geändert worden sein
+                e.zeile, e.km, e.vorschau = t.zeile, t.kilometerstand, t.vorschau or e.vorschau
+                e.endziffer, e.liter, e.preis = t.endziffer, t.liter, t.preis
                 if not e.pdf:
                     e.pdf, e.seite = _pdf_suchen(treffer[e.id], belege_ordner, pdfs)
                 behalten.append(e)
@@ -149,7 +196,9 @@ def aufnehmen(ziel: Path, belege_ordner: Path | None = None, pdfs: dict | None =
                 continue
             behalten.append(OffenerBeleg.aus_zeile(ziel, p, *_pdf_suchen(p, belege_ordner, pdfs),
                                                    pa.markierungen(p, ziel, None)))
-        speichern(behalten)
+        if neue and str(ziel) not in ziele:
+            ziele.append(str(ziel))
+        _schreiben(behalten, ziele)
 
 
 def abgleichen() -> list[OffenerBeleg]:

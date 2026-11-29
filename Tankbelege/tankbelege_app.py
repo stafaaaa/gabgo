@@ -294,12 +294,12 @@ class App:
         return Path(feld) if feld else (self.letztes_ziel or standard_ziel())
 
     def _offene_zaehlen(self, aufnehmen: bool = False) -> list:
-        """Offene gelbe Belege aller Stapel; aufnehmen: alle Einträge mit ihren Dateien abgleichen. Gibt es noch
-        keine Liste, kommen die gelben Zeilen der aktuellen Ziel-Datei (aus Importen vor dieser Liste) hinein."""
+        """Offene gelbe Belege aller Stapel; aufnehmen: alle Einträge mit ihren Dateien abgleichen. Wurde die
+        aktuelle Ziel-Datei noch nie erfasst (z. B. Importe vor dieser Liste), kommen ihre gelben Zeilen hinein."""
         try:
             if aufnehmen:
                 ziel = self._aktuelles_ziel()
-                if ziel.is_file() and not offene_liste.pfad().exists():
+                if ziel.is_file() and not offene_liste.erfasst(ziel):
                     belege = self.belege.get().strip()
                     offene_liste.aufnehmen(ziel, Path(belege) if belege else None)
                 liste = offene_liste.abgleichen()
