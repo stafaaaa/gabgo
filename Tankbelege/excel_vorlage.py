@@ -424,9 +424,16 @@ class ExcelVorlage:
             m = rows[n]
             sheet = sheet[:m.start()] + sheet[m.end():]
 
+        def spalten_von(zellen):
+            return {re.match(r'<c r="([A-Z]+)', c).group(1) for c in zellen}
         new_xml, numbers = [], []
-        for i, z in enumerate(eintraege):
-            n = start + i
+        n = start - 1
+        for z in eintraege:
+            n += 1
+            if isinstance(z, _Umzug):  # Notizen rechts der Tabelle ziehen mit; belegte Notizzeilen werden übersprungen
+                eigene = spalten_von(_fremde_zellen(z.xml))
+                while n in later and eigene & spalten_von(_fremde_zellen(later[n])):
+                    n += 1
             numbers.append(n)
             if isinstance(z, _Umzug):
                 cells = [c.group(0) for c in CELL_RE.finditer(z.zeile(n))]

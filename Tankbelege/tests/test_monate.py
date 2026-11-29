@@ -200,3 +200,19 @@ def test_umzug_ausgefilterte_zeile_wird_sichtbar(tmp_path):
     wb.save(ziel)
     ExcelVorlage(ziel).speichern(ziel, [], anhaengen=True)
     assert not openpyxl.load_workbook(ziel)["2026-01"].row_dimensions[3].hidden
+
+
+def test_umzug_ueberschreibt_keine_notiz_im_ziel(tmp_path):
+    ziel = tmp_path / "z.xlsx"
+    ExcelVorlage(VORLAGE).speichern(ziel, [Zeile(390, date(2026, 1, 5), 30.0, 50.0),
+                                           Zeile(1800, None, 40.0, 70.0, pruefhinweis="* Datum fehlt")])
+    wb = openpyxl.load_workbook(ziel)
+    wb["2026-01"]["J4"] = "Notiz Januar"
+    wb["Eintragungen"]["J3"] = "Notiz zum Beleg"
+    wb["Eintragungen"]["D3"] = date(2026, 1, 20)
+    wb.save(ziel)
+    excel = ExcelVorlage(ziel)
+    excel.speichern(ziel, [], anhaengen=True)
+    ws = openpyxl.load_workbook(ziel)["2026-01"]
+    assert excel.umgezogen == {("Eintragungen", 3): ("2026-01", 5)}
+    assert (ws["J4"].value, ws["A5"].value, ws["J5"].value) == ("Notiz Januar", 1800, "Notiz zum Beleg")
