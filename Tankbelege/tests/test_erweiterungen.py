@@ -1382,3 +1382,14 @@ def test_belegverzeichnis_je_ziel_datei(tmp_path):
     pa.index_merken(tmp_path / "b.xlsx", [(z, tmp_path / "y.pdf", 2)])
     assert pa.index_finden(tmp_path / "a.xlsx", z) == (str(tmp_path / "x.pdf"), 1)
     assert pa.index_finden(tmp_path / "b.xlsx", z) == (str(tmp_path / "y.pdf"), 2)
+
+
+def test_zusatzzeile_eines_anderen_belegs_bekommt_keine_endziffer(tmp_path):
+    ziel = tmp_path / "z.xlsx"
+    d = date(2026, 1, 20)
+    ExcelVorlage(VORLAGE).speichern(ziel, [Zeile(None, d, 30.0, 52.5, 9000), Zeile(None, d, "Wäsche", 7.99, 9000),
+                                           Zeile(None, d, 40.0, 70.0, 11836)])
+    _pdf(tmp_path / "B", "a.pdf", "Diesel 40,00 l 70,00\n1,750 €/l\nAdBlue 7,99\nSumme 77,99" + FUSS)
+    erg = verarbeiten(VORLAGE, tmp_path / "B", ziel)
+    assert [n[1] for n, _ in erg.ergaenzt] == [5]
+    assert [(r[0], r[4]) for r in _eintragungen(ziel)][:3] == [(None, 30), (None, "Wäsche"), ("545E", 40)]

@@ -332,18 +332,27 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
             hinweise.append(f"{seite.name}: steht schon als eine Zeile mit der Gesamtsumme in der Datei (früherer "
                             f"Import) – übersprungen ({_zeile_text(gesamt)})")
             continue
-        ziele = {}
+        ziele, haupt_ziel = {}, (None, None)
         for z in pz:
             if _unvollstaendig(z):
                 continue
             belegt = set(ziele.values())  # zwei gleich teure Posten eines Belegs: je eine eigene Zeile
+            hn, hi = haupt_ziel  # Zusatzzeilen nur direkt unter der gefundenen Hauptzeile desselben Belegs
+
+            def nahe_n(n):
+                return not z.zusatz or hn is not None and n[0] == hn[0] and 0 < n[1] - hn[1] <= len(pz)
+
+            def nahe_i(i):
+                return not z.zusatz or hi is not None and 0 < i - hi <= len(pz)
             n = next((n for n, k, _ in excel.eintrag_zeilen if n not in ergaenzen and (n, None) not in belegt
-                      and _ohne_endziffer_gleich(k, z.key(), z.zusatz)), None)
+                      and nahe_n(n) and _ohne_endziffer_gleich(k, z.key(), z.zusatz)), None)
             i = None if n is not None else \
                 next((i for i, alt in enumerate(neue) if (None, i) not in belegt
-                      and _ohne_endziffer_gleich(alt.key(), z.key(), z.zusatz)), None)
+                      and nahe_i(i) and _ohne_endziffer_gleich(alt.key(), z.key(), z.zusatz)), None)
             if n is not None or i is not None:
                 ziele[id(z)] = (n, i)
+                if not z.zusatz and haupt_ziel == (None, None):
+                    haupt_ziel = (n, i)
         offen = [z for z in pz if not z.zusatz and not _unvollstaendig(z) and schluessel(z.key()) not in gesehen
                  and not _korrigiert(schluessel(z.key()), korrigiert)]  # schon vorhandene Positionen zählen als Treffer
         if any(id(z) not in ziele for z in offen):
