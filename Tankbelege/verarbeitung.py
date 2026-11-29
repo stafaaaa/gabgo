@@ -350,8 +350,7 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
                 ergebnis.duplikate += 1
                 continue
             if z.zusatz and haupt == "neu":  # gleiche Wäsche o. Ä. auf einem anderen Beleg ist kein Duplikat
-                gesehen.add(schluessel(z.key()))
-                eintraege.append(schluessel(z.key()))
+                eintraege.append(schluessel(z.key()))  # nicht in "gesehen": ein eigener Waschbeleg bleibt möglich
                 neue.append(z)
                 continue
             if not z.zusatz:

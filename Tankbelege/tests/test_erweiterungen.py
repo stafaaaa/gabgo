@@ -1275,3 +1275,10 @@ def test_frueherer_import_mit_gesamtsumme_wird_nicht_doppelt_gebucht(tmp_path):
     erg = verarbeiten(VORLAGE, tmp_path / "B", ziel)
     assert erg.zeilen == [] and erg.duplikate == 1 and len(_eintragungen(ziel)) == 1
     assert any("eine Zeile mit der Gesamtsumme" in h for h in erg.hinweise)
+
+
+def test_eigener_waschbeleg_neben_kombibeleg_im_stapel(tmp_path):
+    _pdf(tmp_path / "B", "a.pdf", "Super 56,37 l 101,41\n1,799 €/l\nGlanzwäsche 11,49\nSumme 112,90" + FUSS)
+    _pdf(tmp_path / "B", "b.pdf", "Glanzwäsche 11,49\nSumme 11,49" + FUSS)
+    erg = verarbeiten(VORLAGE, tmp_path / "B", tmp_path / "z.xlsx")
+    assert [(z.liter, z.zusatz) for _, z in erg.zeilen] == [(56.37, False), ("Wäsche", True), ("Wäsche", False)]
