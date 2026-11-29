@@ -8,6 +8,8 @@ import base64
 import io
 import json
 import re
+import threading
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -129,8 +131,45 @@ def _antwort_text(ki: KiEinstellung, prompt: str, b64: str | None, timeout: int)
     raise ValueError(f"unbekannter KI-Anbieter {ki.anbieter!r}")
 
 
+KI_TIMEOUT = 60  # Sekunden je Versuch bei Online-Anbietern (lokales Ollama: 180)
+KI_VERSUCHE = 2
+
+
+def _mit_frist(f, frist: float):
+    """f() mit fester Gesamtfrist: ein Server, der die Antwort nur tröpfchenweise schickt, hält den Lauf nicht auf."""
+    erg: dict = {}
+
+    def lauf():
+        try:
+            erg["wert"] = f()
+        except BaseException as exc:  # noqa: BLE001 – im Aufrufer erneut auslösen
+            erg["fehler"] = exc
+    t = threading.Thread(target=lauf, daemon=True)
+    t.start()
+    t.join(frist)
+    if t.is_alive():
+        raise TimeoutError(f"keine Antwort nach {int(frist)} s")
+    if "fehler" in erg:
+        raise erg["fehler"]
+    return erg["wert"]
+
+
 def frage_ki(ki: KiEinstellung, text: str | None, bild, fahrzeuge: bc.FahrzeugListe,
-             timeout: int = 180) -> bc.BelegDaten:
+             timeout: int | None = None, pause: float = 2.0) -> bc.BelegDaten:
+    """Frage mit Timeout und Wiederholung; klappt es mit Seitenbild nicht, zuletzt einmal nur mit dem OCR-Text."""
+    timeout = timeout or (180 if ki.anbieter == "ollama" else KI_TIMEOUT)
     b64 = _bild_b64(bild) if bild is not None else None
-    prompt = bc.ki_prompt(text, fahrzeuge, b64 is not None)
-    return bc._from_llm(json_aus_text(_antwort_text(ki, prompt, b64, timeout)), fahrzeuge)
+    versuche = [b64] * KI_VERSUCHE + ([None] if b64 and text else [])
+    fehler: Exception | None = None
+    for i, mit_bild in enumerate(versuche):
+        if i:
+            time.sleep(pause)
+        prompt = bc.ki_prompt(text, fahrzeuge, mit_bild is not None)
+        try:
+            antwort = _mit_frist(lambda: _antwort_text(ki, prompt, mit_bild, timeout), timeout + min(5, timeout))
+            return bc._from_llm(json_aus_text(antwort), fahrzeuge)
+        except (urllib.error.URLError, OSError, ValueError, KeyError, IndexError, TypeError) as exc:
+            fehler = exc
+            if re.match(r"HTTP 4(?!08|29)\d\d", str(exc)) or "kein API-Key" in str(exc):
+                break  # z. B. falscher Key: Wiederholen hilft nicht
+    raise fehler
