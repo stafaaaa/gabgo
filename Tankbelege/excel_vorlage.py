@@ -846,7 +846,7 @@ def _spalten_verschieben(sheet: str, ab: int) -> str:
                   sheet)
 
 
-FORMEL_BEZUG = re.compile(r"(?<![\w.!$':\]])(\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?|\$?[A-Z]{1,3}:\$?[A-Z]{1,3})"
+FORMEL_BEZUG = re.compile(r"(?<![\w.!$'\]])(?<![\w$]:)(\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?|\$?[A-Z]{1,3}:\$?[A-Z]{1,3})"
                           r"(?![\w(!])")
 
 

@@ -1534,6 +1534,7 @@ def test_notiz_in_der_naechsten_zeile_bleibt(tmp_path):
 def test_formelverschiebung_nur_eigenes_blatt_und_nur_formeln():
     from excel_vorlage import _formel_verschieben, _spalten_verschieben
     assert _formel_verschieben("SUM(Tab!A1:H9)+SUM(H3:J9)+Tab!H:H", 8) == "SUM(Tab!A1:H9)+SUM(I3:K9)+Tab!H:H"
+    assert _formel_verschieben("COUNTA(INDEX(H:H,3):H5)+SUM(Tab!A:H)", 8) == "COUNTA(INDEX(I:I,3):I5)+SUM(Tab!A:H)"
     xml = _spalten_verschieben('<c r="B3"><f t="shared" si="0"/><v>1</v></c>'
                                '<c r="J3" t="inlineStr"><is><t>H3</t></is></c><c r="K3"><f>H3</f></c>', 8)
     assert "<t>H3</t>" in xml and "<f>I3</f>" in xml
