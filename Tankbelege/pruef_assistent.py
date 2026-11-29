@@ -470,9 +470,11 @@ def korrekturen_laden(ziel: Path) -> list[tuple]:
         return []
 
 
-def zeile_speichern(ziel: Path, n: int, z: Zeile, erwartet: PruefZeile | None = None, log=lambda m: None) -> str:
+def zeile_speichern(ziel: Path, n: int, z: Zeile, erwartet: PruefZeile | None = None, log=lambda m: None,
+                    original: PruefZeile | None = None) -> str:
     """Zeile n in der Ziel-Datei ersetzen und den Prüfhinweis (gelb) entfernen. erwartet: die geprüfte Zeile –
-    steht dort inzwischen ein anderer Beleg (z. B. nach Sortieren), wird nichts geändert.
+    steht dort inzwischen ein anderer Beleg (z. B. nach Sortieren), wird nichts geändert. original: die ursprünglich
+    importierten Werte (beim erneuten Speichern nach „Zurück“), sonst erwartet.
     Gibt "excel" (im geöffneten Excel geändert) oder "datei" zurück."""
     from verarbeitung import _ziel_sperre, pruefe_ziel_frei
     ziel = Path(ziel)
@@ -490,9 +492,10 @@ def zeile_speichern(ziel: Path, n: int, z: Zeile, erwartet: PruefZeile | None = 
             pruefen(next((p.hinweis for p in gelbe_zeilen(ziel) if p.zeile == n), None))
             ExcelVorlage(ziel).speichern(ziel, [], anhaengen=True, aktualisieren={n: z})  # erst unter der Sperre lesen
         art = "datei"
-    if erwartet is not None and Zeile(erwartet.endziffer, erwartet.datum, erwartet.liter, erwartet.preis).key() \
+    original = original or erwartet
+    if original is not None and Zeile(original.endziffer, original.datum, original.liter, original.preis).key() \
             != replace(z, endziffer=fz.endziffer if fz else z.endziffer).key():
-        _korrektur_merken(ziel, erwartet, fz.endziffer if fz else z.endziffer)
+        _korrektur_merken(ziel, original, fz.endziffer if fz else z.endziffer)
     return art
 
 
@@ -587,7 +590,13 @@ class PruefFenster:
             self.zeilen = [e.pruefzeile() for e in eintraege]
             self.ziele, self.eintraege = [Path(e.ziel) for e in eintraege], list(eintraege)
         self.ziel = self.ziele[0] if self.ziele else (Path(ziel) if ziel else None)
-        self.pos, self.uebersprungen = 0, 0
+        self.pos = 0
+        # Verlauf der Sitzung für „Zurück“: besuchte Positionen; je Position Bild/Markierungen der ersten Anzeige,
+        # die ursprüngliche gelbe Zeile und der Stand "gespeichert"/"übersprungen"
+        self.verlauf: list[int] = []
+        self.anzeige: dict[int, tuple] = {}
+        self.originale: dict[int, PruefZeile] = {}
+        self.stand: dict[int, str] = {}
         self.bild: Image.Image | None = None
         self.zoom, self.drehung, self.auto_einpassen, self.auto_marke = 1.0, 0, True, False
         self._foto = None
@@ -644,6 +653,8 @@ class PruefFenster:
         self.speichern_btn = ttk.Button(knoepfe, text="Speichern & Nächster", command=self._speichern)
         self.speichern_btn.pack(side="left")
         ttk.Button(knoepfe, text="Überspringen", command=self._ueberspringen).pack(side="left", padx=4)
+        self.zurueck_btn = ttk.Button(knoepfe, text="◀ Zurück", command=self._zurueck, state="disabled")
+        self.zurueck_btn.pack(side="left")
         ttk.Button(knoepfe, text="Schließen", command=w.destroy).pack(side="right")
 
         self.canvas.bind("<Configure>", lambda _e: self._anpassen())
@@ -660,7 +671,12 @@ class PruefFenster:
         self._laden()
 
     # Anzeige
+    @property
+    def uebersprungen(self) -> int:
+        return sum(1 for v in self.stand.values() if v == "übersprungen")
+
     def _laden(self):
+        self.zurueck_btn.configure(state="normal" if self.verlauf else "disabled")
         if self.pos >= len(self.zeilen):
             self.titel.set(f"Keine weiteren gelben Belege – {self.uebersprungen} übersprungen, noch offen."
                            if self.uebersprungen else "Keine gelben Belege mehr – alles geprüft.")
@@ -673,10 +689,16 @@ class PruefFenster:
             for var in self.felder.values():
                 var.set("")
             return
+        self.speichern_btn.configure(state="normal")
         p, self.ziel, eintrag = self.zeilen[self.pos], self.ziele[self.pos], self.eintraege[self.pos]
+        original = self.originale.setdefault(self.pos, p)
+        stand = self.stand.get(self.pos)
         datei = f"{self.ziel.name}, " if len(set(self.ziele)) > 1 else ""
-        self.titel.set(f"Beleg {self.pos + 1} von {len(self.zeilen)} – {datei}Excel-Zeile {p.zeile}")
-        self.hinweis.configure(text=p.hinweis.removeprefix("* "))
+        self.titel.set(f"Beleg {self.pos + 1} von {len(self.zeilen)} – {datei}Excel-Zeile {p.zeile}"
+                       + (f" ({stand})" if stand else ""))
+        self.hinweis.configure(text=original.hinweis.removeprefix("* ") + (
+            f"\nBereits gespeichert – erneutes Speichern ändert dieselbe Excel-Zeile {p.zeile}."
+            if stand == "gespeichert" else ""))
         def zahl(v, stellen=2):
             return "" if v is None else v if isinstance(v, str) else f"{v:.{stellen}f}".replace(".", ",")
         self.felder["endziffer"].set("" if p.endziffer is None else str(p.endziffer))
@@ -685,10 +707,13 @@ class PruefFenster:
         self.felder["preis"].set(zahl(p.preis))
         km = p.kilometerstand  # kann in Excel auch Text oder eine Formel sein
         self.felder["km"].set("" if km is None else str(int(km)) if isinstance(km, (int, float)) else str(km))
-        self.bild = bild_laden(p, self.ziel, self.belege_ordner, *((eintrag.pdf, eintrag.seite) if eintrag else ()))
-        gemerkt = [m for m in eintrag.marken if isinstance(m, dict)] if eintrag and eintrag.marken else None
-        self.marken, self.aktiv = gemerkt or markierungen(p, self.ziel, self.bild), -1
-        self._felder_kennzeichnen(p)
+        if self.pos not in self.anzeige:
+            bild = bild_laden(p, self.ziel, self.belege_ordner, *((eintrag.pdf, eintrag.seite) if eintrag else ()))
+            gemerkt = [m for m in eintrag.marken if isinstance(m, dict)] if eintrag and eintrag.marken else None
+            self.anzeige[self.pos] = (bild, gemerkt or markierungen(p, self.ziel, bild))
+        self.bild, marken = self.anzeige[self.pos]
+        self.marken, self.aktiv = [dict(m) for m in marken], -1
+        self._felder_kennzeichnen(original)
         self.drehung = 0
         # bis zum ersten eigenen Zoomen der Fenstergröße folgen (auch beim ersten Anzeigen)
         self.auto_einpassen, self.auto_marke = True, bool(self.marken)
@@ -861,12 +886,19 @@ class PruefFenster:
     # Aktionen
     def _ueberspringen(self):
         if self.pos < len(self.zeilen):
-            self.uebersprungen += 1
+            self.stand.setdefault(self.pos, "übersprungen")  # ein schon gespeicherter Beleg bleibt gespeichert
         self._weiter()
 
     def _weiter(self):
+        self.verlauf.append(self.pos)
         self.pos += 1
         self._laden()
+
+    def _zurueck(self):
+        """Den zuletzt bearbeiteten/übersprungenen Beleg der Sitzung mit Bild, Markierungen und Werten neu laden."""
+        if self.verlauf:
+            self.pos = self.verlauf.pop()
+            self._laden()
 
     def _speichern(self):
         from tkinter import messagebox
@@ -875,9 +907,14 @@ class PruefFenster:
         f = {k: v.get() for k, v in self.felder.items()}
         try:
             z = werte_lesen(f["endziffer"], f["datum"], f["liter"], f["preis"], f["km"])
-            zeile_speichern(self.ziel, self.zeilen[self.pos].zeile, z, erwartet=self.zeilen[self.pos])
+            alt = self.zeilen[self.pos]
+            zeile_speichern(self.ziel, alt.zeile, z, erwartet=alt, original=self.originale.get(self.pos))
         except (ValueError, VorlagenFehler, OSError) as exc:
             return messagebox.showerror("Nicht gespeichert", str(exc), parent=self.win)
+        # gespeicherter Stand (Spalte H ist jetzt leer): „Zurück“ zeigt ihn, erneutes Speichern ändert dieselbe Zeile
+        self.zeilen[self.pos] = replace(alt, endziffer=z.endziffer, datum=z.datum, liter=z.liter, preis=z.preis,
+                                        kilometerstand=z.kilometerstand, hinweis="")
+        self.stand[self.pos] = "gespeichert"
         if self.eintraege[self.pos] is not None:
             import offene_liste
             offene_liste.entfernen(self.eintraege[self.pos].id)

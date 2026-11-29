@@ -29,6 +29,9 @@ FUEL_WORDS = re.compile(
     r"\bgas\b|[hl]-gas|fl[üu]e?ssiggas",
     re.I,
 )
+# Gas-Kraftstoffe: steht auf dem Bon auch Sprit, zählt nur die Sprit-Menge (Gas wird eine Position)
+GAS_WORDS = re.compile(r"\bcng\b|erdgas|bio-?\s?methan|[hl]-gas|\bgas\b|autogas|\blpg\b|fl[üu]e?ssiggas", re.I)
+ERDGAS = "Erdgas"
 ADBLUE = re.compile(r"ad\s?blue|\bdef\b|harnstoff", re.I)
 WASH_WORDS = re.compile(r"w[äa]e?sche|wasch|\bwash|glanz|pflegeprogramm", re.I)
 WAESCHE = "Wäsche"
@@ -380,17 +383,26 @@ def parse_text(text: str, fahrzeuge: FahrzeugListe) -> BelegDaten:
             continue
         fuel_lines.append(line)
 
-    for line in fuel_lines:
+    gas_zeilen = _gas_zeilen(fuel_lines)
+    mengen = []  # (Menge, Einheit, Gas?)
+    for i, line in enumerate(fuel_lines):
         if WASH_WORDS.search(line) or UNIT_PRICE.search(line) and not QTY.search(line):
             continue
         for m in QTY.finditer(line):
             value = to_float(m.group(1))
             if 0.3 <= value <= 1500:
-                daten.menge = value
-                daten.einheit = "kg" if m.group(2).lower() == "kg" else "l"
+                mengen.append((value, "kg" if m.group(2).lower() == "kg" else "l", i in gas_zeilen))
                 break
-        if daten.menge is not None:
-            break
+    sprit = [m for m in mengen if not m[2]]
+    if mengen:
+        daten.menge, daten.einheit, _ = (sprit or mengen)[0]
+    if sprit and len(sprit) < len(mengen):  # Sprit + Erdgas: Liter-Spalte nur Sprit, Erdgas als Position
+        gas_texte = [fuel_lines[i] for i in sorted(gas_zeilen)]
+        fuel_lines = [z for i, z in enumerate(fuel_lines) if i not in gas_zeilen]
+        gas_preis = next((v for z in reversed(gas_texte) for v in reversed(betraege(z)) if v > 0), None)
+        if gas_preis is not None:
+            daten.posten += ((ERDGAS, gas_preis),)
+        lines = [z for z in lines if z not in gas_texte]
 
     unit_price = None
     m = UNIT_PRICE.search("\n".join(fuel_lines))
@@ -438,6 +450,18 @@ def parse_text(text: str, fahrzeuge: FahrzeugListe) -> BelegDaten:
                 daten.kilometerstand = value
                 break
     return daten
+
+
+def _gas_zeilen(fuel_lines: list[str]) -> set[int]:
+    """Zeilen eines Gas-Kraftstoffs: mit Gas-Wort oder kg-Menge, auch die Mengenzeile direkt unter "Erdgas H"."""
+    gas = set()
+    for i, line in enumerate(fuel_lines):
+        m = QTY.search(line)
+        if GAS_WORDS.search(line) or (m and m.group(2).lower() == "kg"):
+            gas.add(i)
+        elif i - 1 in gas and m and not FUEL_WORDS.search(line) and not QTY.search(fuel_lines[i - 1]):
+            gas.add(i)
+    return gas
 
 
 def _ist_kraftstoffzeile(line: str, art: str | None) -> bool:
@@ -690,7 +714,7 @@ def _page_image(doc, page) -> Image.Image:
 
 # ---------------------------------------------------------------- KI (Ollama, OpenRouter, ...)
 
-POSTEN_NAMEN = [a for a, _ in POSTEN_ARTEN if a != WAESCHE]
+POSTEN_NAMEN = [a for a, _ in POSTEN_ARTEN if a != WAESCHE] + [ERDGAS]
 
 
 def ki_prompt(text: str | None, fahrzeuge: FahrzeugListe, mit_bild: bool) -> str:
@@ -699,7 +723,7 @@ def ki_prompt(text: str | None, fahrzeuge: FahrzeugListe, mit_bild: bool) -> str
     prompt = (
         f"Du liest {quelle}. Antworte NUR mit JSON mit den Schlüsseln "
         '"kennzeichen" (z. B. "GE EL 545E"), "datum" (TT.MM.JJJJ), "menge" (getankte Liter oder kg als Zahl, '
-        'auch Gas wie CNG/LPG), "einheit" ("l" oder "kg"), "kraftstoff_preis" (Euro-Betrag nur für Kraftstoff), '
+        'auch Gas wie CNG/LPG; stehen Sprit und Erdgas auf dem Beleg, nur die Sprit-Menge und Erdgas als posten), "einheit" ("l" oder "kg"), "kraftstoff_preis" (Euro-Betrag nur für Kraftstoff), '
         '"waesche_preis" (Euro-Betrag für Autowäsche, sonst null), '
         f'"posten" (Liste weiterer bezahlter Fahrzeug-Positionen als {{"art": eine von {", ".join(POSTEN_NAMEN)}, '
         '"preis": Euro-Betrag}, sonst []), "summe" (Gesamtbetrag), "kilometerstand" (ganze Zahl oder null), '

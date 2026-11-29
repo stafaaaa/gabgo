@@ -40,11 +40,13 @@ liegen. Die offene Prüf-Liste merkt sich den neuen Pfad. Aus anderen Belege-Ord
    (Endziffer, Kennzeichen falls erkannt, Fahrer „Neu“; beim Anhängen mit Kennzeichen/Fahrer aus der festen
    Vorlage, falls es dort steht). Die SVERWEIS-Bereiche in B/C werden bei Bedarf erweitert; das
    Prüfprotokoll vermerkt die Neuanlage.
-3. Jede bezahlte Position wird eine eigene Zeile `Endziffer | Datum | Liter-Spalte | Preis`:
-   Kraftstoff inkl. Gas (CNG, Bio-CNG, Erdgas, LPG/Autogas) mit Menge in l oder kg und Kilometerstand,
-   außerdem `Wäsche`, `AdBlue`, `Pflege` (Innenreinigung, Staubsauger, Autopflege), `Wischwasser`,
-   `Motoröl` und `Zubehör` mit Bezeichnung statt Menge. Wäsche mit 0,00 € oder ohne Preis ergibt keine Zeile.
-   Passt die Summe nicht zu den erfassten Positionen, steht der Restbetrag mit Seite im Prüfprotokoll.
+3. Jeder Beleg ergibt genau eine Zeile `Endziffer | Datum | Liter-Spalte | Preis | km`. Preis ist die komplette
+   Endsumme vom Bon (Summe/Gesamtbetrag/Total) inkl. Wäsche, Erdgas, AdBlue, Shop usw. – nichts wird doppelt
+   gezählt. In der Liter-Spalte steht die getankte Menge (l oder kg, auch CNG/LPG/Autogas). Stehen Sprit und
+   Erdgas auf einem Bon, nur die Sprit-Menge; die Erdgas-Menge nur, wenn ausschließlich Erdgas getankt wurde.
+   Ohne Tankung steht dort die Art (`Wäsche`, `AdBlue`, `Pflege`, `Wischwasser`, `Motoröl`, `Zubehör`).
+   Wäsche mit 0,00 € zählt nicht. Die einzelnen Positionen und ein nicht zugeordneter Restbetrag stehen im
+   Prüfprotokoll.
 4. Optional ergänzt eine KI fehlende oder unsichere Felder. Auswahl in der Oberfläche: Aus (nur OCR),
    Ollama (lokal), OpenRouter (Standard `anthropic/claude-haiku-5.5`), OpenAI, Gemini oder Anthropic direkt.
    Mit „Seitenbild senden“ bekommt ein Vision-Modell das Belegbild, der OCR-Text geht als Hilfe mit.
@@ -96,6 +98,9 @@ und trägt ihn in das Eingabefeld ein.
 Prüfhinweis (damit verschwindet die gelbe Markierung) und lädt den nächsten gelben Beleg. Ist die Ziel-Datei
 dabei in Excel geöffnet, ändert die App die Zeile direkt im offenen Excel und speichert dort (Windows); sonst
 schreibt sie in die Datei.
+**„◀ Zurück“** geht einen oder mehrere Schritte zu den in dieser Sitzung gespeicherten oder übersprungenen Belegen
+zurück, mit Bild, Markierungen und den zuletzt gespeicherten Werten. Erneutes Speichern ändert dieselbe Excel-Zeile,
+es entsteht keine zweite. Beim ersten Beleg der Sitzung ist der Knopf ausgegraut.
 **Offene Liste über alle Stapel:** Jeder Import ergänzt die Datei `offene_pruefungen.json` im Einstellungsordner
 (`%APPDATA%\Tankbelege\`) um seine gelben Belege – mit Ziel-Datei und Zeile, PDF-Pfad und Seite, erkannten Werten,
 Prüfhinweis und Markierungen. Ältere Einträge bleiben erhalten, auch aus anderen Ziel-Dateien und nach einem Neustart.

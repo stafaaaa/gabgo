@@ -40,6 +40,7 @@ class Ergebnis:
         pdf, pdf_s = self.zaehlung(True)
         bild, bild_s = self.zaehlung(False)
         nummern = [n for n, _ in self.zeilen]
+        anzahl = f"{len(nummern)} Zeile" if len(nummern) == 1 else f"{len(nummern)} Zeilen"
         bereich = f" (Excel-Zeilen {nummern[0]}–{nummern[-1]})" if len(nummern) > 1 else \
             (f" (Excel-Zeile {nummern[0]})" if nummern else "")
         def seiten(n):
@@ -49,7 +50,7 @@ class Ergebnis:
             zeilen.append(f"Bilddateien verarbeitet:   {bild} ({seiten(bild_s)})")
         return zeilen + [
             f"Seiten insgesamt:          {pdf_s + bild_s}",
-            f"Neu in Ziel-Excel:         {len(nummern)} Zeilen{bereich}",
+            f"Neu in Ziel-Excel:         {anzahl}{bereich}",
             f"Duplikate übersprungen:    {self.duplikate}",
             f"Nicht übernommen:          {self.uebersprungen}",
             f"Mit Prüfhinweis (gelb):    {sum(1 for _, z in self.zeilen if z.pruefhinweis)} Zeilen",
@@ -118,18 +119,25 @@ def pruefe_ziel_frei(ziel: Path):
         raise VorlagenFehler(meldung)
 
 
+def gesamtbetrag(daten: bc.BelegDaten) -> float | None:
+    """Komplette Endsumme des Belegs (inkl. Wäsche, Erdgas, Shop usw.); ohne gelesene Summe die Summe der
+    Positionen. Ist die gelesene Summe nur eine Teilsumme der Positionen (z. B. nur Kraftstoff), die Positionen."""
+    erfasst = daten.erfasst() or None
+    if daten.summe is None:
+        return erfasst
+    if erfasst is not None and daten.summe < erfasst - 0.02 and _summe_ist_teilsumme(daten):
+        return erfasst
+    return daten.summe
+
+
 def zeilen_aus_beleg(daten: bc.BelegDaten, quelle: str) -> list[Zeile]:
+    """Genau eine Zeile pro Beleg: Kraftstoffmenge (sonst die Art, z. B. "Wäsche") und die komplette Endsumme."""
     endziffer = daten.fahrzeug.endziffer if daten.fahrzeug else None
-    zeilen = []
-    if daten.hat_kraftstoff:
-        zeilen.append(Zeile(endziffer, daten.datum, daten.menge, daten.kraftstoff_preis,
-                            daten.kilometerstand, quelle))
-    if daten.hat_waesche:
-        zeilen.append(Zeile(endziffer, daten.datum, WAESCHE, daten.waesche_preis, None, quelle))
-    for art, preis in daten.posten:
-        if preis and preis > 0:
-            zeilen.append(Zeile(endziffer, daten.datum, art, preis, None, quelle))
-    return zeilen
+    posten = [art for art, preis in daten.posten if preis and preis > 0]
+    art = daten.menge if daten.hat_kraftstoff else WAESCHE if daten.hat_waesche else posten[0] if posten else None
+    if art is None:
+        return []
+    return [Zeile(endziffer, daten.datum, art, gesamtbetrag(daten), daten.kilometerstand, quelle)]
 
 
 def verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki=None,
@@ -520,33 +528,36 @@ def _mit_pruefhinweis(daten: bc.BelegDaten, zeilen: list[Zeile], km_ergaenzt: bo
         beleg.append("Datum unsicher")
     rest = daten.rest()
     if rest is not None and abs(rest) <= 0.02:  # Summe bestätigt die gewählten Beträge
-        unsicher -= {"kraftstoff_preis", "waesche_preis"}
+        unsicher -= {"kraftstoff_preis", "waesche_preis", "posten", "summe"}
     bestaetigt = literpreis_bestaetigt(daten)
     if bestaetigt:
         unsicher -= {"menge", "kraftstoff_preis"}
     if rest is not None and ((rest > 0.02 and bestaetigt) or (rest < -0.02 and _summe_ist_teilsumme(daten))):
         rest = None  # Shop-Rest bzw. Teilsumme: nur im Prüfprotokoll
+    # Preis = Endsumme vom Beleg: unsicher, wenn die Summe unsicher ist; ohne Summe, wenn eine Position unsicher ist
+    preis_unsicher = "summe" in unsicher if daten.summe is not None and gesamtbetrag(daten) == daten.summe \
+        else bool(unsicher & {"kraftstoff_preis", "waesche_preis"})
     aus = []
     for i, z in enumerate(zeilen):
         gruende = list(beleg)
         if z.liter is None:
             gruende.append("Position unklar, nur Summe erkannt" if z.preis else "Position und Betrag fehlen")
-        elif not isinstance(z.liter, str):
-            if "menge" in unsicher:
+        else:
+            if not isinstance(z.liter, str) and "menge" in unsicher:
                 gruende.append("Liter unsicher")
             if z.preis is None:
                 gruende.append("Preis fehlt")
-            elif "kraftstoff_preis" in unsicher:
+            elif preis_unsicher:
                 gruende.append("Preis unsicher")
-            if z.kilometerstand is None:
+            if "posten" in unsicher:
+                gruende.append("Zusatzposition unsicher")
+            if isinstance(z.liter, str):
+                pass
+            elif z.kilometerstand is None:
                 if not daten.tankkarte:
                     gruende.append("Handschrift/km fehlt oder unleserlich")
             elif "kilometerstand" in unsicher:
                 gruende.append("Handschrift/km unsicher")
-        elif z.liter == WAESCHE and "waesche_preis" in unsicher:
-            gruende.append("Preis unsicher")
-        elif z.liter != WAESCHE and "posten" in unsicher:
-            gruende.append("Zusatzposition unsicher")
         if i == 0 and z.liter is not None and rest is not None and abs(rest) > 0.02:
             gruende.append(f"{_eur(rest)} keiner Position zugeordnet" if rest > 0
                            else "Positionen übersteigen die Summe")
