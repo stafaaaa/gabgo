@@ -72,6 +72,7 @@ def test_tankkarten_werbung_ist_keine_tankkarte(tmp_path):
 
 @pytest.mark.parametrize("zahlung", ["Zahlung: DKV Card - Zahlung akzeptiert", "Zahlung: Shell\nCard"])
 def test_tankkarte_bestaetigt_oder_umgebrochen(zahlung):
+    assert not bc._tankkarte(["Zahlung: girocard", "DKV und UTA werden akzeptiert"])
     assert bc._tankkarte([l for l in TANKKARTE.replace("Zahlung: DKV Card", zahlung).splitlines() if l])
 
 

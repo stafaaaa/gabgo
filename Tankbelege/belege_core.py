@@ -64,7 +64,7 @@ TANKKARTE = re.compile(
     r"euroshell|shell\s*card|aral\s*(?:card|fleet)|esso\s*card|total(?:energies)?\s*card|\bbp\s*(?:plus|card)|"
     r"\bjet\s*card|star\s*card|avia\s*card|westfalen\s*card|logpay|eni\s*card|agip\s*card", re.I)
 # "Wir akzeptieren DKV, UTA …" ist keine Zahlung mit Tankkarte
-TANKKARTE_WERBUNG = re.compile(r"akzeptieren|akzeptierte\s+karten|we\s+accept|accepted\s+(?:here|cards)|willkommen|"
+TANKKARTE_WERBUNG = re.compile(r"akzeptieren|akzeptierte\s+karten|(?:werden|wird)\s+(?:hier\s+)?akzeptiert|we\s+accept|accepted\s+(?:here|cards)|willkommen|"
                                r"welcome|wir\s+nehmen|zahlungsm[öo]glich|erh[äa]ltlich|beantrag", re.I)
 
 DIGIT_MAP = str.maketrans({"O": "0", "o": "0", "D": "0", "Q": "0", "I": "1", "l": "1", "|": "1",
