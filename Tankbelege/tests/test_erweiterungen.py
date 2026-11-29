@@ -1228,3 +1228,8 @@ def test_gleiche_waesche_unterdrueckt_tankbeleg_ohne_kraftstoffpreis_nicht(tmp_p
     _pdf(tmp_path / "B", "a.pdf", "Super 56,37 l\n1,799 €/l\nGlanzwäsche 11,49\nSumme 112,90" + FUSS)
     erg = verarbeiten(VORLAGE, tmp_path / "B", ziel)
     assert len(erg.zeilen) == 1 and len(_eintragungen(ziel)) == 2
+
+
+def test_mwst_betrag_inkludiert_ist_keine_endsumme(fz):
+    d = parse("Diesel 40,00 l 70,00\n1,750 €/l\nMwSt.-Betrag (inkludiert) 11,18\nZu zahlen 70,00", fz)
+    assert d.summe == 70.0
