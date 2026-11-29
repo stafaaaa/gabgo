@@ -406,7 +406,7 @@ def parse_text(text: str, fahrzeuge: FahrzeugListe) -> BelegDaten:
             j = max((lines.index(z) for z in gas_texte if z in lines), default=-1)
             naechste = lines[j + 1] if 0 <= j < len(lines) - 1 else ""
             endsummen = {v for z in lines if TOTAL_WORDS.search(z) and not NETTO_WORDS.search(z) for v in amounts(z)}
-            if betraege(naechste) and betraege(naechste)[-1] not in endsummen and not re.search(
+            if betraege(naechste) and (not endsummen or betraege(naechste)[-1] < max(endsummen)) and not re.search(
                     r"[a-zäöüß]{3,}", re.sub(r"eur|€", "", naechste, flags=re.I), re.I):
                 gas_preis = betraege(naechste)[-1]
                 gas_texte.append(naechste)
