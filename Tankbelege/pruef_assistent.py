@@ -366,7 +366,7 @@ def werte_lesen(endziffer: str, datum: str, liter: str, preis: str, km: str) -> 
     e = None if not e else int(e) if e.isdigit() else e
     d = None
     if datum.strip():
-        for fmt in ("%d.%m.%Y", "%d.%m.%y", "%Y-%m-%d"):
+        for fmt in ("%d.%m.%Y", "%d.%m.%y", "%Y-%m-%d", "%d/%m/%Y", "%d/%m/%y", "%d-%m-%Y", "%d-%m-%y"):
             try:
                 d = datetime.strptime(datum.strip(), fmt).date()
                 break
@@ -497,6 +497,75 @@ def zeile_speichern(ziel: Path, n: int, z: Zeile, erwartet: PruefZeile | None = 
 
 
 # ------------------------------------------------------------------ Fenster
+# ---------------------------------------------------------------- Markieren & Zuordnen
+
+FELD_NAMEN = {"endziffer": "Endziffer", "datum": "Datum", "liter": "Liter", "preis": "Preis / Summe",
+              "km": "Kilometerstand"}
+
+
+def _komma(v: float, stellen: int = 2) -> str:
+    return f"{v:.{stellen}f}".replace(".", ",")
+
+
+def wert_bereinigen(feld: str, text: str) -> str | None:
+    """OCR-Text eines markierten Bereichs in den Wert für das Eingabefeld umwandeln (None = nichts Passendes)."""
+    import belege_core as bc
+    text = (text or "").strip()
+    if not text:
+        return None
+    if feld == "datum":
+        d = bc.parse_date(text)
+        return d.strftime("%d.%m.%Y") if d else None
+    if feld == "endziffer":
+        m = bc.PLATE_ANYWHERE.search(text.upper())
+        roh = m.group(1) if m else text.upper()
+        roh = re.sub(r"[^0-9A-Z]", "", roh)
+        m = re.search(r"\d{1,4}[A-Z]?$", roh) or re.search(r"\d{1,4}[A-Z]?", roh)
+        return m.group(0) if m else None
+    if feld == "liter":
+        m = bc.QTY.search(text)
+        zahlen = [m.group(1)] if m else re.findall(r"(?<![\d.,])\d{1,3}[.,]\d{2,3}(?![\d.,]*\s*(?:€|EUR|E)?\s*/)", text)
+        if not zahlen:
+            return None
+        roh = zahlen[0].replace(".", ",")
+        return roh if len(roh.split(",")[1]) == 3 else _komma(bc.to_float(zahlen[0]))
+    if feld == "preis":
+        werte = bc.betraege(text) or bc.amounts(text)
+        return _komma(max(werte)) if werte else None
+    if feld == "km":
+        kandidaten = []
+        for t in re.findall(r"[0-9OoIlSB][0-9OoIlSB.\s]{1,10}[0-9OoIlSB]", text):
+            if sum(c.isdigit() for c in t) < 2:
+                continue
+            ziffern = re.sub(r"\D", "", t.translate(bc.DIGIT_MAP))
+            if 3 <= len(ziffern) <= 7:
+                kandidaten.append(ziffern)
+        return str(int(max(kandidaten, key=len))) if kandidaten else None
+    return None
+
+
+def bereich_lesen(bild: Image.Image, feld: str) -> tuple[str | None, str]:
+    """Nur den markierten Bildausschnitt per OCR lesen: (bereinigter Wert, gelesener Text)."""
+    import belege_core as bc
+    import pytesseract
+    if not bc.configure_tesseract():
+        raise RuntimeError("Tesseract nicht gefunden.")
+    grau = bc._gray(bild)
+    f = max(1.0, min(4.0, 90 / max(grau.height, 1)))  # kleine Ausschnitte für die OCR vergrößern
+    if f > 1:
+        grau = bc._scale(grau, f)
+    grau = ImageOps.expand(grau, border=20, fill=255)
+    texte = []
+    for psm in ((7, 6) if grau.width > 2.5 * grau.height else (6, 7)):
+        for vorlage in (grau, grau.point(lambda v: 255 if v > 150 else 0)):
+            text = pytesseract.image_to_string(vorlage, lang=bc.tesseract_lang(), config=f"--psm {psm}").strip()
+            texte.append(text)
+            wert = wert_bereinigen(feld, text)
+            if wert:
+                return wert, text
+    return None, next((t for t in texte if t), "")
+
+
 class PruefFenster:
     BREITE, HOEHE = 450, 750
     FELDER = [("endziffer", "Endziffer"), ("datum", "Datum (TT.MM.JJJJ)"), ("liter", "Liter"),
@@ -549,6 +618,8 @@ class PruefFenster:
         form.pack(side="bottom", fill="x", padx=8, pady=6)
         werkzeug = ttk.Frame(w)
         werkzeug.pack(side="bottom", fill="x", padx=8)
+        ttk.Label(w, text="Rahmen aufziehen = Wert auslesen · rechte Maustaste = Bild verschieben",
+                  foreground="#555555").pack(side="bottom", anchor="w", padx=8)
         self.canvas = tk.Canvas(w, background="#d9d9d9", highlightthickness=0)
         self.canvas.pack(fill="both", expand=True, padx=8, pady=4)
         ttk.Button(werkzeug, text="⟳ Drehen", command=self._drehen).pack(side="left")
@@ -578,8 +649,13 @@ class PruefFenster:
         self.canvas.bind("<MouseWheel>", lambda e: self._zoomen(1.15 if e.delta > 0 else 1 / 1.15))
         self.canvas.bind("<Button-4>", lambda _e: self._zoomen(1.15))
         self.canvas.bind("<Button-5>", lambda _e: self._zoomen(1 / 1.15))
-        self.canvas.bind("<ButtonPress-1>", lambda e: self.canvas.scan_mark(e.x, e.y))
-        self.canvas.bind("<B1-Motion>", lambda e: self.canvas.scan_dragto(e.x, e.y, gain=1))
+        self._auswahl, self.auswahl_box = None, None
+        self.canvas.bind("<ButtonPress-1>", self._auswahl_start)
+        self.canvas.bind("<B1-Motion>", self._auswahl_ziehen)
+        self.canvas.bind("<ButtonRelease-1>", self._auswahl_ende)
+        for taste in (2, 3):
+            self.canvas.bind(f"<ButtonPress-{taste}>", lambda e: self.canvas.scan_mark(e.x, e.y))
+            self.canvas.bind(f"<B{taste}-Motion>", lambda e: self.canvas.scan_dragto(e.x, e.y, gain=1))
         self._laden()
 
     # Anzeige
@@ -640,7 +716,7 @@ class PruefFenster:
         ohne += [label for key, label in self.FELDER if key in fehlt and key not in unsicher]
         teile = ([f"Im Bild markiert: {', '.join(gerahmt)}"] if gerahmt else []) + \
             ([f"Ohne Position im Bild: {', '.join(ohne)}"] if ohne else [])
-        self.marken_info.configure(text=" · ".join(teile))
+        self.marken_info.configure(text=" · ".join(teile), foreground="#b00000")
         self.marke_btn.configure(state="normal" if self.marken else "disabled")
 
     def _einpassen(self):
@@ -721,6 +797,65 @@ class PruefFenster:
                 self._zu_markierung(index=max(self.aktiv, 0))
             else:
                 self._einpassen()
+
+    # Markieren & Zuordnen
+    def _auswahl_start(self, e):
+        if self.bild is None:
+            return
+        x, y = self.canvas.canvasx(e.x), self.canvas.canvasy(e.y)
+        self._auswahl = (x, y)
+        self.canvas.delete("auswahl")
+        self.canvas.create_rectangle(x, y, x, y, outline="#0060d0", width=2, dash=(4, 2), tags="auswahl")
+
+    def _auswahl_ziehen(self, e):
+        if self._auswahl:
+            self.canvas.coords("auswahl", *self._auswahl, self.canvas.canvasx(e.x), self.canvas.canvasy(e.y))
+
+    def _auswahl_ende(self, e):
+        """Rahmen fertig: Auswahlmenü am Rahmen, welches Feld der markierte Bereich enthält."""
+        if not self._auswahl:
+            return
+        (x0, y0), self._auswahl = self._auswahl, None
+        x1, y1 = self.canvas.canvasx(e.x), self.canvas.canvasy(e.y)
+        b = self._gedreht()
+        box = (max(min(x0, x1) / self.zoom, 0), max(min(y0, y1) / self.zoom, 0),
+               min(max(x0, x1) / self.zoom, b.width), min(max(y0, y1) / self.zoom, b.height))
+        if abs(x1 - x0) < 6 or abs(y1 - y0) < 6 or box[2] - box[0] < 3 or box[3] - box[1] < 3:
+            self.canvas.delete("auswahl")
+            return
+        self.auswahl_box = box
+        menue = self.tk.Menu(self.win, tearoff=0)
+        for key, _ in self.FELDER:
+            menue.add_command(label=FELD_NAMEN[key], command=lambda k=key: self.bereich_zuordnen(k))
+        menue.add_separator()
+        menue.add_command(label="Abbrechen", command=lambda: self.canvas.delete("auswahl"))
+        try:
+            menue.tk_popup(e.x_root, e.y_root)
+        finally:
+            menue.grab_release()
+
+    def bereich_zuordnen(self, feld: str, box=None):
+        """Markierten Bildausschnitt per OCR lesen und den bereinigten Wert ins Eingabefeld schreiben."""
+        box = box or self.auswahl_box
+        if self.bild is None or not box:
+            return None
+        ausschnitt = self._gedreht().crop(tuple(int(round(v)) for v in box))
+        name = FELD_NAMEN[feld]
+        try:
+            wert, gelesen = bereich_lesen(ausschnitt, feld)
+        except Exception as exc:
+            self.marken_info.configure(text=f"Markierung nicht lesbar: {exc}", foreground="#b00000")
+            return None
+        if wert is None:
+            self.marken_info.configure(
+                text=f"Im markierten Bereich kein Wert für {name} erkannt"
+                     + (f" (gelesen: „{' '.join(gelesen.split())[:40]}“)." if gelesen else "."), foreground="#b00000")
+            return None
+        self.felder[feld].set(wert)
+        self.beschriftungen[feld].configure(foreground="#006000")
+        self.marken_info.configure(text=f"{name} aus Markierung übernommen: {wert}", foreground="#006000")
+        self.canvas.delete("auswahl")
+        return wert
 
     # Aktionen
     def _ueberspringen(self):

@@ -238,11 +238,15 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
                             f"(Kilometerstand {daten.kilometerstand}).")
         zeilen = _zeilen(daten, seite.quelle)
         fehlt = daten.fehlende_pflichtfelder()
+        if daten.tankkarte and daten.fahrzeug is None:
+            fehlt.remove("Endziffer/Kennzeichen")
+            hinweise.append(f"{seite.name}: Tankkarten-Beleg ohne Endziffer/Kennzeichen – kein Prüfhinweis.")
         if fehlt:
             roh = f" (gelesen: '{daten.kennzeichen_roh}')" if daten.kennzeichen_roh and daten.fahrzeug is None else ""
             hinweise.append(f"{seite.name}: übernommen mit Prüfhinweis – fehlt: {', '.join(fehlt)}{roh}")
         if daten.hat_kraftstoff and daten.kilometerstand is None:
-            hinweise.append(f"{seite.name}: Kilometerstand nicht erkannt.")
+            hinweise.append(f"{seite.name}: Kilometerstand nicht erkannt"
+                            + (" (Tankkarten-Beleg, kein Prüfhinweis)." if daten.tankkarte else "."))
         rest = daten.rest()
         if rest is not None and rest > 0.02:
             if literpreis_bestaetigt(daten):
@@ -505,7 +509,8 @@ def _mit_pruefhinweis(daten: bc.BelegDaten, zeilen: list[Zeile], km_ergaenzt: bo
                 for h in daten.hinweise if h.startswith("OCR unsicher bei ")}
     beleg = []
     if daten.fahrzeug is None:
-        beleg.append("Endziffer/Kennzeichen fehlt")
+        if not daten.tankkarte:  # Tankkarten-Bons tragen oft kein Kennzeichen
+            beleg.append("Endziffer/Kennzeichen fehlt")
     elif not km_ergaenzt and ("fahrzeug" in unsicher or any(h.startswith(("unsichere Zuordnung", "unsicher: Kennzeichen"))
                                        for h in daten.hinweise)):
         beleg.append("Endziffer unsicher")
@@ -534,7 +539,8 @@ def _mit_pruefhinweis(daten: bc.BelegDaten, zeilen: list[Zeile], km_ergaenzt: bo
             elif "kraftstoff_preis" in unsicher:
                 gruende.append("Preis unsicher")
             if z.kilometerstand is None:
-                gruende.append("Handschrift/km fehlt oder unleserlich")
+                if not daten.tankkarte:
+                    gruende.append("Handschrift/km fehlt oder unleserlich")
             elif "kilometerstand" in unsicher:
                 gruende.append("Handschrift/km unsicher")
         elif z.liter == WAESCHE and "waesche_preis" in unsicher:

@@ -55,6 +55,14 @@ UNIT_PRICE = re.compile(
 )
 QTY = re.compile(r"(?<![\d.,])(\d{1,3}[.,]\d{2,3})\s*(liter|ltr|l|kg)\b", re.I)
 DATE = re.compile(r"(?<!\d)(\d{1,2})\s?[./-]\s?(\d{1,2})\s?[./-]\s?(\d{4}|\d{2})(?!\d)")
+# Schrägstrich als "1", "l", "|" gelesen ("17109126 10:12"): nur vor einer Uhrzeit oder nach "Datum"
+_SL = r"[/|\\Il1]{1,2}"
+DATE_SLASH_OCR = re.compile(rf"(?<![\w/.,])(\d{{2}}){_SL}(\d{{2}}){_SL}(\d{{4}}|\d{{2}})(?=\s+\d{{1,2}}[:.]\d{{2}}\b)"
+                            rf"|datum\s*:?\s*(\d{{2}}){_SL}(\d{{2}}){_SL}(\d{{4}}|\d{{2}})(?!\d)", re.I)
+TANKKARTE = re.compile(
+    r"tank\s*-?\s*karte|flotten\s*-?\s*karte|fleet\s*-?\s*card|card\s*fleet|fuel\s*card|\bdkv\b|\buta\b|routex|"
+    r"euroshell|shell\s*card|aral\s*(?:card|fleet)|esso\s*card|total(?:energies)?\s*card|\bbp\s*(?:plus|card)|"
+    r"\bjet\s*card|star\s*card|avia\s*card|westfalen\s*card|logpay|eni\s*card|agip\s*card", re.I)
 
 DIGIT_MAP = str.maketrans({"O": "0", "o": "0", "D": "0", "Q": "0", "I": "1", "l": "1", "|": "1",
                            "!": "1", "S": "5", "s": "5", "$": "5", "B": "8", "Z": "2", "z": "2",
@@ -251,6 +259,7 @@ class BelegDaten:
     kilometerstand: int | None = None
     summe: float | None = None
     posten: tuple = ()  # ((Art, Betrag), ...) z. B. ("AdBlue", 8.99) – alles außer Kraftstoff und Wäsche
+    tankkarte: bool = False  # mit Tankkarte bezahlt: fehlende km/Endziffer sind dann normal
     hinweise: list[str] = field(default_factory=list)
     preis_abgeleitet: bool = False
     preis_berechnet: bool = False  # Kraftstoffpreis = Liter x Literpreis, nicht vom Beleg gelesen
@@ -290,9 +299,12 @@ class BelegDaten:
 
 
 def parse_date(text: str) -> date | None:
+    """Datum TT.MM.JJJJ, TT/MM/JJ, TT-MM-JJJJ usw.; auch mit von der OCR verlesenem Schrägstrich."""
     heute = date.today()
-    for m in DATE.finditer(text):
-        d, mo, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    treffer = [m.groups() for m in DATE.finditer(text)]
+    treffer += [g[:3] if g[0] else g[3:] for g in (m.groups() for m in DATE_SLASH_OCR.finditer(text))]
+    for g in treffer:
+        d, mo, y = int(g[0]), int(g[1]), int(g[2])
         if y < 100:
             y += 2000
         if not (2000 <= y <= heute.year + 1):
@@ -312,6 +324,7 @@ def parse_text(text: str, fahrzeuge: FahrzeugListe) -> BelegDaten:
     if note:
         daten.hinweise.append(note)
     daten.datum = parse_date(text)
+    daten.tankkarte = bool(TANKKARTE.search(text))
 
     summen, benutzt = _posten(lines)
     daten.waesche_preis = summen.pop(WAESCHE, None)
@@ -448,6 +461,7 @@ def combine(results: list[BelegDaten]) -> BelegDaten:
         if len(counts) > 1 and name not in ("einheit",):
             shown = ", ".join(sorted({_fmt(v) for v in values}))
             out.hinweise.append(f"OCR unsicher bei {name}: gelesen {shown} -> {_fmt(getattr(out, name))} gewählt")
+    out.tankkarte = any(r.tankkarte for r in results)
     gleich = [r for r in results if r.kraftstoff_preis is not None and r.kraftstoff_preis == out.kraftstoff_preis]
     out.preis_abgeleitet = bool(gleich) and all(r.preis_abgeleitet for r in gleich)
     out.preis_berechnet = bool(gleich) and all(r.preis_berechnet for r in gleich)
@@ -654,7 +668,8 @@ def ki_prompt(text: str | None, fahrzeuge: FahrzeugListe, mit_bild: bool) -> str
         'auch Gas wie CNG/LPG), "einheit" ("l" oder "kg"), "kraftstoff_preis" (Euro-Betrag nur für Kraftstoff), '
         '"waesche_preis" (Euro-Betrag für Autowäsche, sonst null), '
         f'"posten" (Liste weiterer bezahlter Fahrzeug-Positionen als {{"art": eine von {", ".join(POSTEN_NAMEN)}, '
-        '"preis": Euro-Betrag}, sonst []), "summe" (Gesamtbetrag), "kilometerstand" (ganze Zahl oder null). '
+        '"preis": Euro-Betrag}, sonst []), "summe" (Gesamtbetrag), "kilometerstand" (ganze Zahl oder null), '
+        '"tankkarte" (true, wenn mit einer Tankkarte wie DKV, UTA, Shell Card, Aral Card bezahlt wurde, sonst false). '
         "Unbekannte Werte als null, keine 0-Beträge erfinden. "
         f"Bekannte Kennzeichen-Endziffern: {endziffern}."
     )
@@ -698,6 +713,7 @@ def _from_llm(data: dict, fahrzeuge: FahrzeugListe) -> BelegDaten:
     out.kraftstoff_preis = _num(data.get("kraftstoff_preis"))
     out.waesche_preis = _num(data.get("waesche_preis")) or None
     out.summe = _num(data.get("summe")) or None
+    out.tankkarte = data.get("tankkarte") is True or str(data.get("tankkarte")).strip().lower() == "true"
     summen: dict[str, float] = {}
     for p in data.get("posten") or []:
         if not isinstance(p, dict):
@@ -767,7 +783,8 @@ def auswerten(seite: BelegSeite, fahrzeuge: FahrzeugListe, lang: str, ki=None,
         daten = combine(results)
     ki = ki_anbieter.KiEinstellung.aus_wert(ki)
     rest = daten.rest()
-    unklar = (daten.fehlende_pflichtfelder() or daten.kilometerstand is None or (rest is not None and abs(rest) > 0.02)
+    unklar = (daten.fehlende_pflichtfelder() or (daten.kilometerstand is None and not daten.tankkarte)
+              or (rest is not None and abs(rest) > 0.02)
               or any(h.startswith("OCR unsicher") for h in daten.hinweise))
     if ki.aktiv and unklar:
         bild = seitenbild(seite) if ki.bild else None
@@ -778,6 +795,7 @@ def auswerten(seite: BelegSeite, fahrzeuge: FahrzeugListe, lang: str, ki=None,
             daten.hinweise.append(f"KI ({ki.beschreibung()}) nicht erreichbar/fehlerhaft: {exc}")
             return daten
         ergaenzt, korrigiert = [], []
+        daten.tankkarte = daten.tankkarte or llm.tankkarte
         for name in ("fahrzeug", "datum", "menge", "einheit", "kraftstoff_preis", "waesche_preis",
                      "kilometerstand", "summe"):
             alt, neu = getattr(daten, name), getattr(llm, name)

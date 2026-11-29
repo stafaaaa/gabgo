@@ -72,6 +72,10 @@ Unnötige gelbe Markierungen vermeidet die App so:
 - **Shop-Rest:** Geht der Kraftstoff rechnerisch auf, steht ein übriger Betrag (Kaffee, Snacks …) als
   „X,XX € Shop-/Restbetrag nicht zugeordnet“ nur im Prüfprotokoll. Ist die gelesene Summe nur eine Teilsumme
   der Positionen (z. B. Kraftstoff ohne Wäsche), gibt es kein „Positionen übersteigen die Summe“.
+- **Datum mit Schrägstrich:** `28/11/2026` oder `28/11/26` wird als 28.11.2026 eingetragen, ohne Prüfhinweis;
+  auch wenn die OCR die Schrägstriche als „1“ oder „l“ liest (`28111126 10:12`).
+- **Tankkarte:** Ist der Beleg mit einer Tankkarte bezahlt (DKV, UTA, Shell Card, Aral Card, Routex …), sind
+  fehlender Kilometerstand und fehlende Endziffer normal und ergeben keinen Prüfhinweis (nur Prüfprotokoll).
 - **Duplikat ohne Endziffer:** Stimmen Datum, Liter und Preis exakt überein und fehlt bei einem Eintrag die
   Endziffer, bleibt der vollständigere: In einer vorhandenen Zeile ohne Endziffer werden Endziffer und km ergänzt
   und der Prüfhinweis entfernt, statt eine zweite Zeile anzuhängen.
@@ -79,11 +83,15 @@ Unnötige gelbe Markierungen vermeidet die App so:
 (200 dpi, ohne weiße Ränder) in `Belege_Vorschau\` neben der Ziel-Datei. Der Prüfhinweis in Spalte H ist ein
 Link darauf (`=HYPERLINK("Belege_Vorschau/<Datei>_S<Seite>.png"; "* Bitte prüfen …")`); ein Klick öffnet nur das
 kleine Bild. Der Knopf **„Gelbe Belege korrigieren (N offen)“** öffnet ein schmales Fenster (immer im Vordergrund, rechts am
-Bildschirmrand) mit dem Beleg (Mausrad: Zoom, Ziehen: verschieben, „Drehen“) und den Feldern Endziffer, Datum,
+Bildschirmrand) mit dem Beleg (Mausrad: Zoom, rechte Maustaste: verschieben, „Drehen“) und den Feldern Endziffer, Datum,
 Liter, Preis und Kilometerstand. Unsichere Felder sind im Beleg farbig umrahmt und beschriftet (z. B. „Preis?“);
 die Position stammt aus den OCR-Wortkoordinaten bzw. aus den Koordinaten, die eine Vision-KI mitliefert, und
 liegt als `.json` neben dem Bild. Beim Öffnen und beim Klick in ein unsicheres Feld zoomt das Fenster auf diese
 Stelle; dazu gibt es „+“, „−“ und „Markierte Stelle“. Fehlt ein Feld ganz, steht nur oben ein Hinweis ohne Rahmen.
+**Markieren & Zuordnen:** Mit der linken Maustaste einen Rahmen um einen Wert im Beleg ziehen; beim Loslassen
+erscheint am Rahmen ein Menü (Endziffer, Datum, Liter, Preis / Summe, Kilometerstand). Die App liest dann nur diesen
+Ausschnitt per OCR, bereinigt den Wert passend zum Feld (z. B. `28/11/26` → `28.11.2026`, `GE EL 545E` → `545E`)
+und trägt ihn in das Eingabefeld ein.
 **„Speichern & Nächster“** schreibt die Werte in die Zeile, löscht den
 Prüfhinweis (damit verschwindet die gelbe Markierung) und lädt den nächsten gelben Beleg. Ist die Ziel-Datei
 dabei in Excel geöffnet, ändert die App die Zeile direkt im offenen Excel und speichert dort (Windows); sonst
