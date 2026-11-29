@@ -286,6 +286,17 @@ def _hinweis_aus_zelle(v) -> tuple[str, str]:
     return v, ""
 
 
+def _zeilen_werte(ziel: Path, n: int) -> list:
+    """Werte A, D, E, F, G der Zeile n."""
+    import openpyxl
+    wb = openpyxl.load_workbook(ziel)
+    try:
+        ws = wb[SHEET_EINTRAG]
+        return [ws.cell(n, c).value for c in (1, 4, 5, 6, 7)]
+    finally:
+        wb.close()
+
+
 def gelbe_zeilen(ziel: Path) -> list[PruefZeile]:
     import openpyxl
     wb = openpyxl.load_workbook(ziel)
@@ -387,7 +398,22 @@ def werte_lesen(endziffer: str, datum: str, liter: str, preis: str, km: str) -> 
     return Zeile(e, d, l_wert, p_wert, k_wert)
 
 
-def _in_offenem_excel_speichern(ziel: Path, n: int, z: Zeile, fz, pruefen=lambda hinweis: None) -> bool:
+def _werte_gleich(p: PruefZeile, werte) -> bool:
+    """Stehen in der Zeile (A, D, E, F, G) noch die Werte von p?"""
+    def norm(v):
+        if isinstance(v, datetime):
+            return v.date()
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            return round(float(v), 2)
+        if isinstance(v, str):
+            t = v.strip().upper()
+            return norm(float(t)) if re.fullmatch(r"\d+(\.\d+)?", t) else t or None
+        return v
+    soll = (p.endziffer, p.datum, p.liter, p.preis, p.kilometerstand)
+    return all(norm(a) == norm(b) for a, b in zip(soll, werte))
+
+
+def _in_offenem_excel_speichern(ziel: Path, n: int, z: Zeile, fz, pruefen=lambda hinweis, werte=None: None) -> bool:
     """Ist die Ziel-Datei in Excel geöffnet (Windows), dort direkt ändern und speichern. False = nicht offen."""
     try:
         import pythoncom
@@ -405,7 +431,11 @@ def _in_offenem_excel_speichern(ziel: Path, n: int, z: Zeile, fz, pruefen=lambda
         if wb is None:
             return False
         ws = wb.Worksheets(SHEET_EINTRAG)
-        pruefen(str(ws.Range(f"H{n}").Value or ""))
+        d = ws.Range(f"D{n}").Value
+        pruefen(str(ws.Range(f"H{n}").Value or ""), [ws.Range(f"A{n}").Value,
+                                                    datetime(d.year, d.month, d.day) if d else None,
+                                                    ws.Range(f"E{n}").Value, ws.Range(f"F{n}").Value,
+                                                    ws.Range(f"G{n}").Value])
         werte = {"A": fz.endziffer if fz else z.endziffer,
                  "D": datetime(z.datum.year, z.datum.month, z.datum.day) if z.datum else None,
                  "E": z.liter, "F": z.preis, "G": z.kilometerstand}
@@ -479,8 +509,10 @@ def zeile_speichern(ziel: Path, n: int, z: Zeile, erwartet: PruefZeile | None = 
     from verarbeitung import _ziel_sperre, pruefe_ziel_frei
     ziel = Path(ziel)
 
-    def pruefen(hinweis):
-        if erwartet is not None and (hinweis or "") != erwartet.hinweis:
+    def pruefen(hinweis, werte=None):
+        # schon gespeicherte Zeile (H leer, z. B. nach „Zurück“): zusätzlich die gespeicherten Werte vergleichen
+        if erwartet is not None and ((hinweis or "") != erwartet.hinweis or not erwartet.hinweis and (
+                werte is None or not _werte_gleich(erwartet, werte))):
             raise VorlagenFehler(f"In Excel-Zeile {n} steht nicht mehr der geprüfte Beleg (Tabelle sortiert oder "
                                  "geändert?). Bitte das Prüf-Fenster schließen und neu öffnen.")
     fz = ExcelVorlage(ziel).endziffer_bekannt(z.endziffer) if z.endziffer not in (None, "") else None
@@ -489,7 +521,7 @@ def zeile_speichern(ziel: Path, n: int, z: Zeile, erwartet: PruefZeile | None = 
     else:
         with _ziel_sperre(ziel, log):
             pruefe_ziel_frei(ziel)
-            pruefen(next((p.hinweis for p in gelbe_zeilen(ziel) if p.zeile == n), None))
+            pruefen(next((p.hinweis for p in gelbe_zeilen(ziel) if p.zeile == n), None), _zeilen_werte(ziel, n))
             ExcelVorlage(ziel).speichern(ziel, [], anhaengen=True, aktualisieren={n: z})  # erst unter der Sperre lesen
         art = "datei"
     original = original or erwartet
