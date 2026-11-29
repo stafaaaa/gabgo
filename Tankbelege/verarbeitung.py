@@ -146,12 +146,12 @@ def _einzelpositionen(daten: bc.BelegDaten) -> list[Zeile]:
 
 def zeilen_aus_beleg(daten: bc.BelegDaten, quelle: str) -> list[Zeile]:
     """Hauptzeile (Kraftstoffmenge mit Kraftstoffbetrag, ohne Tankung die erste Position) und darunter je
-    Zusatzposition eine Zeile mit gleicher Endziffer, Datum und km: Wäsche mit "Wäsche", Gas mit der Menge in kg,
-    Sonstiges mit leerer Liter-Spalte; Preis ist jeweils der Einzelbetrag."""
+    Zusatzposition eine Zeile mit gleicher Endziffer, Datum und km: Gas mit der Menge in kg, alles andere (Wäsche,
+    Pflege, AdBlue, Shop …) mit "Wäsche"; Preis ist jeweils der Einzelbetrag."""
     endziffer = daten.fahrzeug.endziffer if daten.fahrzeug else None
     km = daten.kilometerstand
     zusatz = [(WAESCHE, WAESCHE, daten.waesche_preis)] if daten.hat_waesche else []
-    zusatz += [(art, daten.gas_menge if art == bc.ERDGAS else None, preis)
+    zusatz += [(art, daten.gas_menge if art == bc.ERDGAS else WAESCHE, preis)
                for art, preis in daten.posten if preis and preis > 0]
     if daten.hat_kraftstoff:
         preis = daten.kraftstoff_preis
@@ -162,14 +162,15 @@ def zeilen_aus_beleg(daten: bc.BelegDaten, quelle: str) -> list[Zeile]:
             preis = gesamtbetrag(daten) if preis is None else preis
         haupt = Zeile(endziffer, daten.datum, daten.menge, preis, km, quelle)
     elif zusatz:
-        art, _, preis = zusatz.pop(0)
-        haupt = Zeile(endziffer, daten.datum, art, gesamtbetrag(daten) if not zusatz else preis, km, quelle)
+        _, liter, preis = zusatz.pop(0)
+        haupt = Zeile(endziffer, daten.datum, liter if liter is not None else WAESCHE,
+                      gesamtbetrag(daten) if not zusatz else preis, km, quelle)
     else:
         return []
     rest = round((gesamtbetrag(daten) or 0) - (haupt.preis or 0) - sum(p for _, _, p in zusatz), 2)
     if haupt.preis is not None and rest > 0.02:  # nicht zugeordnete Posten (z. B. Shop, Gas ohne Betrag)
         gas = daten.gas_menge if all(art != bc.ERDGAS for art, _, _ in zusatz) else None
-        zusatz.append((None, gas, rest))
+        zusatz.append((None, gas if gas is not None else WAESCHE, rest))
     return [haupt] + [Zeile(endziffer, daten.datum, liter, preis, km, quelle, zusatz=True)
                       for _, liter, preis in zusatz]
 
@@ -447,6 +448,13 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
         hinweise.append(f"{migriert} vorhandene Zeile{'n' if migriert > 1 else ''} mit Datum aus „{SHEET_EINTRAG}“ "
                         f"in die Monats-Reiter verschoben.")
     ergebnis.verschoben = verarbeitete_verschieben(belege_ordner, ergebnis.seiten_je_datei, nicht_gelesen, hinweise)
+    try:  # Belegdatei und Seite jeder Zeile, damit das Prüf-Fenster auch fertige Belege zeigen kann
+        neu = ergebnis.verschoben
+        pruef_assistent.index_merken(ziel, [(z, neu.get(quellen[z.quelle][0], quellen[z.quelle][0]),
+                                             quellen[z.quelle][1])
+                                            for z in neue + list(ergaenzen.values()) if z.quelle in quellen])
+    except Exception as exc:
+        hinweise.append(f"Belegverzeichnis für die PDF-Ansicht nicht gespeichert: {exc}")
     try:  # gelbe Zeilen für „Gelbe Belege korrigieren“ merken, auch über spätere Stapel und Ziel-Dateien hinweg
         import offene_liste
         neu = ergebnis.verschoben

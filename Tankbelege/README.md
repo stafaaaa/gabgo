@@ -65,11 +65,9 @@ letzten 10 Sicherungen, ältere werden gelöscht. Ist keine Sicherung möglich, 
    ihrem Einzelpreis – nie die Gesamtsumme. Oben steht die Hauptzeile (Kraftstoff mit Liter bzw. kg, auch
    CNG/LPG/Autogas, und dem Kraftstoffbetrag), direkt darunter je Zusatzposition eine Zeile mit derselben
    Endziffer, demselben Datum und Kilometerstand:
-   - Wäsche: in der Liter-Spalte `Wäsche`;
    - Gas neben Sprit: nur die Mengenzahl in kg (z. B. `3`); nur Gas getankt: Gas ist die Hauptzeile;
-   - sonstige Posten (AdBlue, Pflege, Shop, ein keiner Art zuordenbarer Restbetrag …): Liter-Spalte leer.
-   Ohne Tankung steht in der Hauptzeile die Art (`Wäsche`, `AdBlue`, `Pflege`, `Wischwasser`, `Motoröl`,
-   `Zubehör`). Wäsche mit 0,00 € zählt nicht. Alle Zeilen eines Belegs landen zusammen im Monats-Reiter.
+   - alles andere (Wäsche, Pflege, AdBlue, Öl, Shop, ein keiner Art zuordenbarer Restbetrag …): `Wäsche`.
+   Ohne Tankung steht auch in der Hauptzeile `Wäsche`. Wäsche mit 0,00 € zählt nicht. Alle Zeilen eines Belegs landen zusammen im Monats-Reiter.
    Ob ein Beleg schon in der Datei steht, entscheidet die Hauptzeile; eine gleich teure Wäsche auf einem
    anderen Beleg gilt nicht als Duplikat. Belege, die eine Vorversion als eine Zeile mit der Gesamtsumme
    eingetragen hat, werden nicht noch einmal gebucht. Zusatzzeilen sind nur gelb, wenn Endziffer oder Datum
@@ -121,6 +119,11 @@ Stelle; dazu gibt es „+“, „−“ und „Markierte Stelle“. Fehlt ein Fe
 erscheint am Rahmen ein Menü (Endziffer, Datum, Liter, Preis / Summe, Kilometerstand). Die App liest dann nur diesen
 Ausschnitt per OCR, bereinigt den Wert passend zum Feld (z. B. `28/11/26` → `28.11.2026`, `GE EL 545E` → `545E`)
 und trägt ihn in das Eingabefeld ein.
+**Art, Monat, fertige Belege:** Unter „Art“ wählst du Kraftstoff, Wäsche (Liter-Spalte wird `Wäsche`) oder Gas
+(das Feld heißt dann „Gas (kg)“, einzutragen ist nur die Zahl). Oben wählst du einen Monat (`YYYY-MM`, „ohne
+Datum“ oder „Alle“). Mit „auch fertige (graue) Belege“ zeigt das Fenster auch Belege ohne Prüfhinweis samt
+Original-PDF; die App merkt sich dafür Datei und Seite jeder Zeile in `Belege_Vorschau\belege_index.json`
+(für Belege ab dieser Version). Der Knopf ist aktiv, sobald die Ziel-Datei existiert; ebenso „Ergebnis öffnen“.
 **„Speichern & Nächster“** schreibt die Werte in die Zeile, löscht den
 Prüfhinweis (damit verschwindet die gelbe Markierung) und lädt den nächsten gelben Beleg. Ist die Ziel-Datei
 dabei in Excel geöffnet, ändert die App die Zeile direkt im offenen Excel und speichert dort (Windows); sonst

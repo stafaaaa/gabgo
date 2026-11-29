@@ -86,13 +86,13 @@ def test_waesche_ohne_preis_aus_zeile_wird_nie_geschrieben(fz):
 ])
 def test_sonstige_posten_mit_tankung(fz, zeile, art, preis):
     d = parse(f"Diesel 40,00 l 70,00\n1,750 €/l\n{zeile}\nSumme {70 + preis:.2f}".replace(".", ","), fz)
-    assert liter(d) == [(40.0, 70.0), (None, preis)]
+    assert liter(d) == [(40.0, 70.0), ("Wäsche", preis)]
     assert dict(d.posten).get(art, d.waesche_preis) == preis and d.rest() == 0
 
 
 def test_nur_pflege_ohne_tankung_wird_uebernommen(fz):
     d = parse("Innenreinigung\n15,00\nSumme 15,00", fz)
-    assert not d.fehlende_pflichtfelder() and liter(d) == [("Pflege", 15.0)]
+    assert not d.fehlende_pflichtfelder() and liter(d) == [("Wäsche", 15.0)]
 
 
 def _pdf(ordner: Path, name: str, text: str):
@@ -106,7 +106,7 @@ def _pdf(ordner: Path, name: str, text: str):
 def test_nicht_zugeordneter_betrag_wird_gemeldet(tmp_path):
     _pdf(tmp_path / "B", "x.pdf", "Diesel 40,00 l 70,00\n1,750 €/l\nKaffee 3,20\nSumme 73,20" + FUSS)
     erg = verarbeiten(VORLAGE, tmp_path / "B", tmp_path / "t.xlsx")
-    assert [(z.liter, z.preis) for _, z in erg.zeilen] == [(40.0, 70.0), (None, 3.2)]
+    assert [(z.liter, z.preis) for _, z in erg.zeilen] == [(40.0, 70.0), ("Wäsche", 3.2)]
     assert any("x.pdf (Seite 1)" in h and "3,20 € keiner Position zugeordnet" in h for h in erg.hinweise)
 
 
@@ -251,7 +251,7 @@ def test_fahrzeug_aus_fester_vorlage_beim_anhaengen(tmp_path):
 
 def test_waesche_0_euro_nimmt_keinen_folgepreis(fz):
     d = parse("Super 30,00 l 52,50\n1,750 €/l\nWäsche 0,00\nKaffee 3,20\nSumme 55,70", fz)
-    assert liter(d) == [(30.0, 52.5), (None, 3.2)] and d.rest() == 3.2
+    assert liter(d) == [(30.0, 52.5), ("Wäsche", 3.2)] and d.rest() == 3.2
 
 
 def test_gleich_teure_verschiedene_posten_zaehlen_beide(fz):
@@ -261,12 +261,12 @@ def test_gleich_teure_verschiedene_posten_zaehlen_beide(fz):
 
 def test_tankmenge_nach_zusatzartikel(fz):
     d = parse("Wischwasser 4,99\n40,00 l 70,00\nSumme 74,99", fz)
-    assert liter(d) == [(40.0, 70.0), (None, 4.99)] and d.kraftstoff_preis == 70.0
+    assert liter(d) == [(40.0, 70.0), ("Wäsche", 4.99)] and d.kraftstoff_preis == 70.0
 
 
 def test_motoroel_diesel_ist_keine_tankung(fz):
     d = parse("Diesel 40,00 l 70,00\n1,750 €/l\nMotoröl Diesel 1,00 l 14,90\nSumme 84,90", fz)
-    assert liter(d) == [(40.0, 70.0), (None, 14.9)] and d.posten == (("Motoröl", 14.9),)
+    assert liter(d) == [(40.0, 70.0), ("Wäsche", 14.9)] and d.posten == (("Motoröl", 14.9),)
 
 
 def test_neues_kennzeichen_anderer_ort(tmp_path):
@@ -289,7 +289,7 @@ def test_ki_bekommt_bild_bei_text_pdf_und_bucht_posten_einmal(tmp_path, fz, monk
     monkeypatch.setattr(ki_anbieter, "frage_ki", frage)
     d = bc.auswerten(seite, fz, "deu", ki_anbieter.KiEinstellung("openrouter", "", "k"))
     assert erhalten["bild"] is not None
-    assert liter(d) == [(40.0, 70.0), (None, 7.99)] and d.posten == (("AdBlue", 7.99),) and d.rest() == 0
+    assert liter(d) == [(40.0, 70.0), ("Wäsche", 7.99)] and d.posten == (("AdBlue", 7.99),) and d.rest() == 0
 
 
 def test_einstellungsdatei_nur_fuer_eigenen_benutzer(tmp_path, monkeypatch):
@@ -305,12 +305,12 @@ def test_einstellungsdatei_nur_fuer_eigenen_benutzer(tmp_path, monkeypatch):
 
 def test_gebindegroesse_nach_zusatzartikel(fz):
     d = parse("Wischwasser 4,99\n5,00 l\nDiesel 40,00 l 70,00\nSumme 74,99", fz)
-    assert liter(d) == [(40.0, 70.0), (None, 4.99)] and d.kraftstoff_preis == 70.0
+    assert liter(d) == [(40.0, 70.0), ("Wäsche", 4.99)] and d.kraftstoff_preis == 70.0
 
 
 def test_adblue_getrennt_geschrieben_zaehlt_einmal(fz):
     d = parse("Diesel 40,00 l 70,00\n1,750 €/l\nAdBlue 7,99\nAd Blue 7,99\nSumme 77,99", fz)
-    assert liter(d) == [(40.0, 70.0), (None, 7.99)] and d.posten == (("AdBlue", 7.99),)
+    assert liter(d) == [(40.0, 70.0), ("Wäsche", 7.99)] and d.posten == (("AdBlue", 7.99),)
 
 
 def test_gelesener_kraftstoffpreis_bleibt_bei_ki_posten(tmp_path, fz, monkeypatch):
@@ -324,12 +324,12 @@ def test_gelesener_kraftstoffpreis_bleibt_bei_ki_posten(tmp_path, fz, monkeypatc
 
 def test_literzahl_vor_kraftstoffzeile_nach_zusatzartikel(fz):
     d = parse("Wischwasser 4,99\n40,00 l\nDiesel 70,00\nSumme 74,99", fz)
-    assert liter(d) == [(40.0, 70.0), (None, 4.99)] and d.kraftstoff_preis == 70.0
+    assert liter(d) == [(40.0, 70.0), ("Wäsche", 4.99)] and d.kraftstoff_preis == 70.0
 
 
 def test_zwei_motoroele_gleicher_preis(fz):
     d = parse("Öl 5W-30 12,90\nÖl 10W-40 12,90\nSumme 25,80", fz)
-    assert liter(d) == [("Motoröl", 25.8)] and d.rest() == 0
+    assert liter(d) == [("Wäsche", 25.8)] and d.rest() == 0
 
 
 def test_abgeleiteter_preis_ueberlebt_mehrheitsentscheid(fz):
@@ -340,7 +340,7 @@ def test_abgeleiteter_preis_ueberlebt_mehrheitsentscheid(fz):
 
 def test_motoroel_schreibweisen_zaehlen_einmal(fz):
     d = parse("Öl 5W-30 12,90\nÖl 5W30 12,90\nSumme 12,90", fz)
-    assert liter(d) == [("Motoröl", 12.9)]
+    assert liter(d) == [("Wäsche", 12.9)]
 
 
 def test_direkt_gelesener_preis_gewinnt_beim_mehrheitsentscheid(fz):
@@ -512,7 +512,7 @@ def test_plausibler_literpreis_unterdrueckt_ocr_warnung():
 def test_shop_rest_nur_im_protokoll(tmp_path):
     _pdf(tmp_path / "B", "x.pdf", "Diesel 40,00 l 71,96\n1,799 €/l\nKaffee 3,20\nSumme 75,16" + FUSS)
     erg = verarbeiten(VORLAGE, tmp_path / "B", tmp_path / "t.xlsx")
-    assert [(z.liter, z.preis, z.pruefhinweis or None) for _, z in erg.zeilen] == [(40.0, 71.96, None), (None, 3.2, None)]
+    assert [(z.liter, z.preis, z.pruefhinweis or None) for _, z in erg.zeilen] == [(40.0, 71.96, None), ("Wäsche", 3.2, None)]
     assert any("3,20 € Shop-/Restbetrag ohne Art als eigene Zeile" in h for h in erg.hinweise)
     assert "3,20 € Shop-/Restbetrag ohne Art als eigene Zeile" in erg.pruefung.read_text(encoding="utf-8-sig")
 
@@ -952,10 +952,10 @@ def test_kombibeleg_zusatzzeilen_unter_hauptzeile(tmp_path):
     ziel = tmp_path / "t.xlsx"
     erg = verarbeiten(VORLAGE, tmp_path / "B", ziel)
     assert [(z.liter, z.preis, z.pruefhinweis or None) for _, z in erg.zeilen] == \
-        [(56.37, 101.41, None), ("Wäsche", 11.49, None), (None, 7.99, None)]
+        [(56.37, 101.41, None), ("Wäsche", 11.49, None), ("Wäsche", 7.99, None)]
     assert [(r[0], r[3].date(), r[4], r[5], r[6]) for r in _eintragungen(ziel)] == \
         [("545E", date(2026, 1, 20), 56.37, 101.41, 11836), ("545E", date(2026, 1, 20), "Wäsche", 11.49, 11836),
-         ("545E", date(2026, 1, 20), None, 7.99, 11836)]
+         ("545E", date(2026, 1, 20), "Wäsche", 7.99, 11836)]
     assert verarbeiten(VORLAGE, tmp_path / "B", ziel).zeilen == []
 
 
@@ -1144,7 +1144,7 @@ def test_erdgas_betrag_in_eigener_zeile(fz):
 
 def test_bruttosumme_inkl_mwst_ist_endsumme(fz):
     d = parse("Diesel 40,00 l 70,00\n1,750 €/l\nKaffee 3,20\nGesamt inkl. MwSt. 73,20", fz)
-    assert d.summe == 73.2 and liter(d) == [(40.0, 70.0), (None, 3.2)]
+    assert d.summe == 73.2 and liter(d) == [(40.0, 70.0), ("Wäsche", 3.2)]
 
 
 def test_zahlbetrag_unter_erdgas_ist_kein_erdgaspreis(fz):
@@ -1295,18 +1295,18 @@ def test_frueherer_gesamtsummen_import_ohne_endziffer_wird_nicht_doppelt_gebucht
 def test_endziffer_ergaenzt_auch_in_zusatzzeile_ohne_liter(tmp_path):
     ziel = tmp_path / "z.xlsx"
     d = date(2026, 1, 20)
-    ExcelVorlage(VORLAGE).speichern(ziel, [Zeile(None, d, 40.0, 70.0, 11836), Zeile(None, d, None, 7.99, 11836)])
+    ExcelVorlage(VORLAGE).speichern(ziel, [Zeile(None, d, 40.0, 70.0, 11836), Zeile(None, d, "Wäsche", 7.99, 11836)])
     _pdf(tmp_path / "B", "a.pdf", "Diesel 40,00 l 70,00\n1,750 €/l\nAdBlue 7,99\nSumme 77,99" + FUSS)
     erg = verarbeiten(VORLAGE, tmp_path / "B", ziel)
     assert [z for _, z in erg.zeilen] == [] and len(erg.ergaenzt) == 2
-    assert [(r[0], r[4], r[5]) for r in _eintragungen(ziel)] == [("545E", 40, 70), ("545E", None, 7.99)]
+    assert [(r[0], r[4], r[5]) for r in _eintragungen(ziel)] == [("545E", 40, 70), ("545E", "Wäsche", 7.99)]
 
 
 def test_zwei_gleich_teure_zusatzposten_bekommen_beide_die_endziffer(tmp_path):
     ziel = tmp_path / "z.xlsx"
     d = date(2026, 1, 20)
-    ExcelVorlage(VORLAGE).speichern(ziel, [Zeile(None, d, 40.0, 70.0, 11836), Zeile(None, d, None, 5.0, 11836),
-                                           Zeile(None, d, None, 5.0, 11836)])
+    ExcelVorlage(VORLAGE).speichern(ziel, [Zeile(None, d, 40.0, 70.0, 11836), Zeile(None, d, "Wäsche", 5.0, 11836),
+                                           Zeile(None, d, "Wäsche", 5.0, 11836)])
     _pdf(tmp_path / "B", "a.pdf", "Diesel 40,00 l 70,00\n1,750 €/l\nInnenreinigung 5,00\nWischwasser 5,00\n"
                                   "Summe 80,00" + FUSS)
     erg = verarbeiten(VORLAGE, tmp_path / "B", ziel)
@@ -1317,9 +1317,51 @@ def test_zwei_gleich_teure_zusatzposten_bekommen_beide_die_endziffer(tmp_path):
 def test_vollstaendigerer_scan_mit_weiterem_zusatzposten_bucht_kraftstoff_nicht_doppelt(tmp_path):
     ziel = tmp_path / "z.xlsx"
     d = date(2026, 1, 20)
-    ExcelVorlage(VORLAGE).speichern(ziel, [Zeile(None, d, 40.0, 70.0, 11836), Zeile(None, d, None, 5.0, 11836)])
+    ExcelVorlage(VORLAGE).speichern(ziel, [Zeile(None, d, 40.0, 70.0, 11836), Zeile(None, d, "Wäsche", 5.0, 11836)])
     _pdf(tmp_path / "B", "a.pdf", "Diesel 40,00 l 70,00\n1,750 €/l\nInnenreinigung 5,00\nWischwasser 5,00\n"
                                   "Summe 80,00" + FUSS)
     erg = verarbeiten(VORLAGE, tmp_path / "B", ziel)
     assert len(erg.ergaenzt) == 2 and erg.zeilen == []  # zweiter gleicher Posten: wie gleiche Position, kein Neueintrag
-    assert [(r[0], r[4], r[5]) for r in _eintragungen(ziel)] == [("545E", 40, 70), ("545E", None, 5)]
+    assert [(r[0], r[4], r[5]) for r in _eintragungen(ziel)] == [("545E", 40, 70), ("545E", "Wäsche", 5)]
+
+
+def test_fertige_belege_mit_pdf_ansicht_monat_und_art(tmp_path):
+    tk = pytest.importorskip("tkinter")
+    belege, ziel = tmp_path / "B", tmp_path / "z.xlsx"
+    _pdf(belege, "a.pdf", "Super 56,37 l 101,41\n1,799 €/l\nGlanzwäsche 11,49\nSumme 112,90" + FUSS)
+    _pdf(belege, "b.pdf", "Diesel 30,00 l 53,97\n1,799 €/l\nSumme 53,97\n03.02.2026\nKennzeichen GE EL 545E\n"
+                          "Kilometerstand 12500")
+    erg = verarbeiten(VORLAGE, belege, ziel)
+    assert not any(z.pruefhinweis for _, z in erg.zeilen)
+    fertig = pa.gelbe_zeilen(ziel, fertige=True)
+    assert [(p.blatt, p.liter) for p in fertig] == [("2026-01", 56.37), ("2026-01", "Wäsche"), ("2026-02", 30.0)]
+    assert pa.index_finden(ziel, fertig[1]) == (str(belege / "a.pdf"), 1)
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("keine Anzeige")
+    try:
+        f = pa.PruefFenster(root, ziel, belege)
+        assert f.zeilen == [] and f.monat_box.cget("values") == ("Alle",)
+        f.fertige.set(True)
+        f._filtern()
+        assert len(f.zeilen) == 3 and f.bild is not None and "Fertiger Beleg" in f.hinweis.cget("text")
+        assert f.monat_box.cget("values") == ("Alle", "2026-01", "2026-02")
+        f.monat.set("2026-02")
+        f._filtern()
+        assert [p.liter for p in f.zeilen] == [30.0] and f.art.get() == "Kraftstoff"
+        f.monat.set("2026-01")
+        f._filtern()
+        f._weiter()
+        assert f.art.get() == "Wäsche" and str(f.liter_eingabe.cget("state")) == "disabled"
+        f._art_gewaehlt("Gas")
+        assert f.felder["liter"].get() == "" and f.beschriftungen["liter"].cget("text").startswith("Gas (kg)")
+        f.felder["liter"].set("3")
+        f.felder["preis"].set("11,49")
+        f._speichern()
+        assert [(r[4], r[5]) for r in _eintragungen(ziel)][:2] == [(56.37, 101.41), (3, 11.49)]
+        f._zurueck()
+        f._art_gewaehlt("Wäsche")
+        assert f.felder["liter"].get() == "Wäsche"
+    finally:
+        root.destroy()

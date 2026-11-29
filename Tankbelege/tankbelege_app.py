@@ -152,7 +152,7 @@ class App:
         self.start_btn.pack(side="left")
         self.alle_btn = ttk.Button(btns, text=f"Alle Dateien in {OFFEN_ORDNER} verarbeiten", command=self._alle_offenen)
         self.alle_btn.pack(side="left", padx=(6, 0))
-        self.open_btn = ttk.Button(btns, text="Ergebnis öffnen", command=self._oeffnen, state="disabled")
+        self.open_btn = ttk.Button(btns, text="Ergebnis öffnen", command=self._oeffnen)
         self.open_btn.pack(side="left", padx=6)
         self.pruef_btn = ttk.Button(btns, text="Gelbe Belege korrigieren", command=self._pruefen)
         self.pruef_btn.pack(side="left")
@@ -276,7 +276,6 @@ class App:
                                         "oder „Aus (nur OCR)“ wählen.")
         for b in (self.start_btn, self.alle_btn):
             b.configure(state="disabled")
-        self.open_btn.configure(state="disabled")
         self.progress["value"] = 0
         self._schreibe(f"--- Start: {belege} ---\nVorlage (fest hinterlegt): {vorlage}\nKI: {ki.beschreibung()}")
         threading.Thread(target=self._arbeite, args=(vorlage, belege, ziel, ki), daemon=True).start()
@@ -322,7 +321,6 @@ class App:
                     self.status.set(f"Fertig – {len(erg.zeilen)} Zeilen, {len(erg.hinweise)} Hinweise")
                     for b in (self.start_btn, self.alle_btn):
                         b.configure(state="normal")
-                    self.open_btn.configure(state="normal")
                     self._offene_zaehlen()
                 elif ev[0] == "error":
                     self._schreibe("FEHLER: " + ev[1])
@@ -357,18 +355,24 @@ class App:
             self._schreibe(f"Offene Prüfungen nicht lesbar: {exc}")
             liste = []
         n = len(liste)
+        try:
+            vorhanden = self._aktuelles_ziel().is_file()
+        except OSError:
+            vorhanden = False
         self.pruef_btn.configure(text=f"Gelbe Belege korrigieren ({n} offen)" if n else "Gelbe Belege korrigieren",
-                                 state="normal" if n else "disabled")
+                                 state="normal" if n or vorhanden else "disabled")  # auch fertige Belege ansehen
         self.leeren_btn.configure(state="normal" if n else "disabled")
         return liste
 
     def _pruefen(self):
         liste = self._offene_zaehlen(aufnehmen=True)
-        if not liste:
+        ziel = self._aktuelles_ziel()
+        if not liste and not ziel.is_file():
             return messagebox.showinfo("Gelbe Belege korrigieren", "Es sind keine gelben Belege offen.")
         try:
             belege = Path(self.belege.get().strip()) if self.belege.get().strip() else None
-            fenster = PruefFenster(self.root, belege_ordner=belege, eintraege=liste,
+            fenster = PruefFenster(self.root, ziel=ziel if ziel.is_file() else None, belege_ordner=belege,
+                                   eintraege=liste,
                                    bei_aenderung=lambda: (self._schreibe("Prüf-Assistent: Zeile gespeichert."),
                                                           self._offene_zaehlen()))
             fenster.win.bind("<Destroy>", lambda e: e.widget is fenster.win and self._offene_zaehlen(), add="+")
@@ -384,7 +388,11 @@ class App:
             self._offene_zaehlen()
 
     def _oeffnen(self):
-        if self.letztes_ziel and self.letztes_ziel.exists():
+        ziel = self._aktuelles_ziel()
+        if not ziel.is_file():
+            return messagebox.showinfo("Ergebnis öffnen", f"Die Ziel-Datei gibt es noch nicht:\n{ziel}")
+        self.letztes_ziel = ziel
+        if self.letztes_ziel.exists():
             if hasattr(os, "startfile"):
                 if getattr(sys, "frozen", False):
                     # PyInstaller setzt SetDllDirectory auf _MEIPASS; das erbt Excel/LibreOffice sonst

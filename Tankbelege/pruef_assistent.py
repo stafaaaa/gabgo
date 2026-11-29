@@ -318,7 +318,8 @@ def _zeilen_werte(ziel: Path, n: int, blatt: str = SHEET_EINTRAG) -> list:
         wb.close()
 
 
-def gelbe_zeilen(ziel: Path) -> list[PruefZeile]:
+def gelbe_zeilen(ziel: Path, fertige: bool = False) -> list[PruefZeile]:
+    """Zeilen mit Prüfhinweis; fertige=True: stattdessen die fertigen (grauen) Belegzeilen ohne Prüfhinweis."""
     import openpyxl
     wb = openpyxl.load_workbook(ziel)
     try:
@@ -328,13 +329,60 @@ def gelbe_zeilen(ziel: Path) -> list[PruefZeile]:
                                   ERSTE_DATENZEILE):
                 r = tuple(r) + (None,) * (8 - len(r))
                 text, link = _hinweis_aus_zelle(r[7])
-                if not text.startswith("*"):
+                if text.startswith("*") == fertige:
                     continue
+                if fertige:
+                    if all(r[i] in (None, "") for i in (0, 3, 4, 5, 6)):
+                        continue
+                    text, link = "", ""
                 d = r[3].date() if isinstance(r[3], datetime) else r[3] if isinstance(r[3], date) else None
                 aus.append(PruefZeile(n, r[0], d, r[4], r[5], r[6], text, link, blatt))
         return aus
     finally:
         wb.close()
+
+
+INDEX_DATEI = "belege_index.json"
+
+
+def _index_schluessel(endziffer, datum, liter, preis) -> str:
+    d = datum.date() if isinstance(datum, datetime) else datum
+    teile = ("" if endziffer in (None, "") else str(endziffer).strip().upper(),
+             d.isoformat() if isinstance(d, date) else "",
+             liter.strip().casefold() if isinstance(liter, str) else "" if liter is None else f"{float(liter):.2f}",
+             f"{float(preis):.2f}" if isinstance(preis, (int, float)) else "")
+    return "|".join(teile)
+
+
+def _index_pfad(ziel: Path) -> Path:
+    return Path(ziel).parent / VORSCHAU_ORDNER / INDEX_DATEI
+
+
+def index_laden(ziel: Path) -> dict:
+    try:
+        daten = json.loads(_index_pfad(ziel).read_text(encoding="utf-8"))
+        return daten if isinstance(daten, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def index_merken(ziel: Path, eintraege) -> None:
+    """Belegdatei und Seite je Zeile merken: eintraege = [(Zeile, Datei, Seite)]."""
+    if not eintraege:
+        return
+    daten = index_laden(ziel)
+    for z, datei, seite in eintraege:
+        daten[_index_schluessel(z.endziffer, z.datum, z.liter, z.preis)] = [str(datei), int(seite)]
+    pfad = _index_pfad(ziel)
+    pfad.parent.mkdir(parents=True, exist_ok=True)
+    tmp = pfad.with_name(pfad.name + ".tmp")
+    tmp.write_text(json.dumps(daten, ensure_ascii=False, indent=0), encoding="utf-8")
+    os.replace(tmp, pfad)
+
+
+def index_finden(ziel: Path, p) -> tuple[str, int]:
+    v = index_laden(ziel).get(_index_schluessel(p.endziffer, p.datum, p.liter, p.preis))
+    return (str(v[0]), int(v[1])) if isinstance(v, list) and len(v) == 2 else ("", 0)
 
 
 def _vorschau_pfad(ziel: Path, link: str) -> Path | None:
@@ -637,6 +685,13 @@ def bereich_lesen(bild: Image.Image, feld: str) -> tuple[str | None, str]:
     return None, next((t for t in texte if t), "")
 
 
+ARTEN = ("Kraftstoff", "Wäsche", "Gas")
+
+
+def monat_von(p: PruefZeile) -> str:
+    return "ohne Datum" if p.blatt == SHEET_EINTRAG else p.blatt
+
+
 class PruefFenster:
     BREITE, HOEHE = 450, 750
     FELDER = [("endziffer", "Endziffer"), ("datum", "Datum (TT.MM.JJJJ)"), ("liter", "Liter"),
@@ -657,6 +712,11 @@ class PruefFenster:
             self.zeilen = [e.pruefzeile() for e in eintraege]
             self.ziele, self.eintraege = [Path(e.ziel) for e in eintraege], list(eintraege)
         self.ziel = self.ziele[0] if self.ziele else (Path(ziel) if ziel else None)
+        # alle Belege der Sitzung: [Zeile, Ziel-Datei, offener Eintrag, fertig (grau)]; angezeigt wird self._idx
+        self._alle = [[p, z, e, False] for p, z, e in zip(self.zeilen, self.ziele, self.eintraege)]
+        self._idx = list(range(len(self._alle)))
+        self._fertig_ziele = list(dict.fromkeys(self.ziele + ([Path(ziel)] if ziel else [])))
+        self._fertige_geladen = False
         self.pos = 0
         # Verlauf der Sitzung für „Zurück“: besuchte Positionen; je Position Bild/Markierungen der ersten Anzeige,
         # die ursprüngliche gelbe Zeile und der Stand "gespeichert"/"übersprungen"
@@ -679,6 +739,16 @@ class PruefFenster:
         w.geometry(f"{breite}x{h}+{x}+10")
         w.attributes("-topmost", True)
         w.minsize(round(360 * faktor), round(500 * faktor))
+        auswahl = ttk.Frame(w)
+        auswahl.pack(fill="x", padx=8, pady=(6, 0))
+        ttk.Label(auswahl, text="Monat:").pack(side="left")
+        self.monat = tk.StringVar(value="Alle")
+        self.monat_box = ttk.Combobox(auswahl, textvariable=self.monat, values=["Alle"], state="readonly", width=11)
+        self.monat_box.pack(side="left", padx=(4, 8))
+        self.monat_box.bind("<<ComboboxSelected>>", lambda _e: self._filtern())
+        self.fertige = tk.BooleanVar(value=False)
+        ttk.Checkbutton(auswahl, text="auch fertige (graue) Belege", variable=self.fertige,
+                        command=self._filtern).pack(side="left")
         self.titel = tk.StringVar()
         ttk.Label(w, textvariable=self.titel, font=("Segoe UI", 10, "bold"), wraplength=breite - 20
                   ).pack(anchor="w", padx=8, pady=(6, 0))
@@ -708,12 +778,23 @@ class PruefFenster:
 
         form.columnconfigure(1, weight=1)
         self.felder, self.beschriftungen = {}, {}
-        for i, (key, label) in enumerate(self.FELDER):
+        self.art = tk.StringVar(value=ARTEN[0])
+        i = 0
+        for key, label in self.FELDER:
+            if key == "liter":  # Art der Position: Wäsche ohne Tippen, bei Gas nur die kg-Zahl
+                ttk.Label(form, text="Art").grid(row=i, column=0, sticky="w", pady=1)
+                self.art_box = ttk.Combobox(form, textvariable=self.art, values=ARTEN, state="readonly")
+                self.art_box.grid(row=i, column=1, sticky="ew", padx=(6, 0), pady=1)
+                self.art_box.bind("<<ComboboxSelected>>", lambda _e: self._art_gewaehlt())
+                i += 1
             self.beschriftungen[key] = lbl = ttk.Label(form, text=label)
             lbl.grid(row=i, column=0, sticky="w", pady=1)
             var = tk.StringVar()
             e = ttk.Entry(form, textvariable=var)
             e.grid(row=i, column=1, sticky="ew", padx=(6, 0), pady=1)
+            if key == "liter":
+                self.liter_eingabe = e
+            i += 1
             e.bind("<FocusIn>", lambda _e, k=key: self._zu_markierung(k, nur_feld=True))
             self.felder[key] = var
         self.speichern_btn = ttk.Button(knoepfe, text="Speichern & Nächster", command=self._speichern)
@@ -740,7 +821,55 @@ class PruefFenster:
         for taste in (2, 3):
             self.canvas.bind(f"<ButtonPress-{taste}>", lambda e: self.canvas.scan_mark(e.x, e.y))
             self.canvas.bind(f"<B{taste}-Motion>", lambda e: self.canvas.scan_dragto(e.x, e.y, gain=1))
+        self._filtern()
+
+    # Auswahl nach Monat / fertige Belege
+    def _filtern(self):
+        """Angezeigte Belege nach Monat und „auch fertige“ neu zusammenstellen; der Stand der Sitzung bleibt."""
+        for k, i in enumerate(self._idx):
+            self._alle[i][:3] = [self.zeilen[k], self.ziele[k], self.eintraege[k]]
+            if self.stand.get(k) == "gespeichert":
+                self._alle[i][3] = True
+        if self.fertige.get() and not self._fertige_geladen:
+            bekannt = {(str(a[1]), a[0].blatt, a[0].zeile) for a in self._alle}
+            for z in self._fertig_ziele:
+                try:
+                    zeilen = gelbe_zeilen(z, fertige=True)
+                except Exception:
+                    continue
+                self._alle += [[p, z, None, True] for p in zeilen if (str(z), p.blatt, p.zeile) not in bekannt]
+            self._fertige_geladen = True
+        zeigen = [i for i, a in enumerate(self._alle) if self.fertige.get() or not a[3]]
+        monate = sorted({monat_von(self._alle[i][0]) for i in zeigen})
+        self.monat_box.configure(values=["Alle"] + monate)
+        if self.monat.get() not in monate:
+            self.monat.set("Alle")
+        m = self.monat.get()
+        self._idx = [i for i in zeigen if m == "Alle" or monat_von(self._alle[i][0]) == m]
+        self.zeilen = [self._alle[i][0] for i in self._idx]
+        self.ziele = [self._alle[i][1] for i in self._idx]
+        self.eintraege = [self._alle[i][2] for i in self._idx]
+        self.pos, self.verlauf, self.anzeige, self.originale, self.stand = 0, [], {}, {}, {}
         self._laden()
+
+    def _feld_label(self, key: str) -> str:
+        return "Gas (kg)" if key == "liter" and self.art.get() == "Gas" else dict(self.FELDER)[key]
+
+    def _art_gewaehlt(self, art: str | None = None):
+        """Wäsche: Liter-Spalte „Wäsche“ (Feld gesperrt); Kraftstoff/Gas: Zahl (Liter bzw. kg)."""
+        if art:
+            self.art.set(art)
+        var, zahl = self.felder["liter"], re.fullmatch(r"[\d.,\s]*", self.felder["liter"].get())
+        if self.art.get() == "Wäsche":
+            if art is None or zahl:
+                var.set("Wäsche")
+            self.liter_eingabe.configure(state="disabled")
+        else:
+            if not zahl:
+                var.set("")
+            self.liter_eingabe.configure(state="normal")
+        lbl = self.beschriftungen["liter"]
+        lbl.configure(text=self._feld_label("liter") + (" ?" if str(lbl.cget("text")).endswith(" ?") else ""))
 
     # Anzeige
     @property
@@ -768,7 +897,7 @@ class PruefFenster:
         datei = f"{self.ziel.name}, " if len(set(self.ziele)) > 1 else ""
         self.titel.set(f"Beleg {self.pos + 1} von {len(self.zeilen)} – {datei}{p.ort()}"
                        + (f" ({stand})" if stand else ""))
-        self.hinweis.configure(text=original.hinweis.removeprefix("* ") + (
+        self.hinweis.configure(text=(original.hinweis.removeprefix("* ") or "Fertiger Beleg ohne Prüfhinweis.") + (
             f"\nBereits gespeichert – erneutes Speichern ändert dieselbe Zeile ({p.ort()})."
             if stand == "gespeichert" else ""))
         def zahl(v, stellen=2):
@@ -776,11 +905,14 @@ class PruefFenster:
         self.felder["endziffer"].set("" if p.endziffer is None else str(p.endziffer))
         self.felder["datum"].set(p.datum.strftime("%d.%m.%Y") if p.datum else "")
         self.felder["liter"].set(zahl(p.liter))
+        self.art.set("Wäsche" if isinstance(p.liter, str) else "Kraftstoff")
+        self.liter_eingabe.configure(state="disabled" if isinstance(p.liter, str) else "normal")
         self.felder["preis"].set(zahl(p.preis))
         km = p.kilometerstand  # kann in Excel auch Text oder eine Formel sein
         self.felder["km"].set("" if km is None else str(int(km)) if isinstance(km, (int, float)) else str(km))
         if self.pos not in self.anzeige:
-            bild = bild_laden(p, self.ziel, self.belege_ordner, *((eintrag.pdf, eintrag.seite) if eintrag else ()))
+            quelle = (eintrag.pdf, eintrag.seite) if eintrag else index_finden(self.ziel, p)
+            bild = bild_laden(p, self.ziel, self.belege_ordner, *quelle)
             gemerkt = [m for m in eintrag.marken if isinstance(m, dict)] if eintrag and eintrag.marken else None
             self.anzeige[self.pos] = (bild, gemerkt or markierungen(p, self.ziel, bild))
         self.bild, marken = self.anzeige[self.pos]
@@ -805,9 +937,9 @@ class PruefFenster:
         unsicher = {f: label for f, label, _ in bedarf(p.endziffer, p.datum, p.liter, p.preis, p.kilometerstand,
                                                         p.hinweis)}
         fehlt = fehlende_felder(p.hinweis)
-        for key, label in self.FELDER:
+        for key, _ in self.FELDER:
             markiert = key in unsicher or key in fehlt
-            self.beschriftungen[key].configure(text=label + (" ?" if markiert else ""),
+            self.beschriftungen[key].configure(text=self._feld_label(key) + (" ?" if markiert else ""),
                                                foreground="#b00000" if markiert else "")
         gerahmt = list(dict.fromkeys(m["label"] for m in self.marken))
         ohne = [label for f, label in unsicher.items() if f not in {m["feld"] for m in self.marken}]
@@ -949,6 +1081,8 @@ class PruefFenster:
                 text=f"Im markierten Bereich kein Wert für {name} erkannt"
                      + (f" (gelesen: „{' '.join(gelesen.split())[:40]}“)." if gelesen else "."), foreground="#b00000")
             return None
+        if feld == "liter" and self.art.get() == "Wäsche":  # Zahl gelesen: Kraftstoff statt Wäsche
+            self._art_gewaehlt("Kraftstoff")
         self.felder[feld].set(wert)
         self.beschriftungen[feld].configure(foreground="#006000")
         self.marken_info.configure(text=f"{name} aus Markierung übernommen: {wert}", foreground="#006000")
@@ -985,6 +1119,8 @@ class PruefFenster:
         try:
             z = werte_lesen(f["endziffer"], f["datum"], f["liter"], f["preis"], f["km"])
             alt = self.zeilen[self.pos]
+            eintrag = self.eintraege[self.pos]
+            quelle = (eintrag.pdf, eintrag.seite) if eintrag else index_finden(self.ziel, alt)
             umgezogen: dict = {}
             zeile_speichern(self.ziel, alt.zeile, z, erwartet=alt, original=self.originale.get(self.pos),
                             umgezogen=umgezogen)
@@ -996,10 +1132,19 @@ class PruefFenster:
             neu = umgezogen.get((p.blatt, p.zeile)) if self.ziele[i] == self.ziel else None
             if neu:
                 self.zeilen[i] = replace(p, blatt=neu[0], zeile=neu[1])
+        for a in self._alle:  # auch Belege, die die Monatsauswahl gerade ausblendet
+            neu = umgezogen.get((a[0].blatt, a[0].zeile)) if a[1] == self.ziel and a[0] not in self.zeilen else None
+            if neu:
+                a[0] = replace(a[0], blatt=neu[0], zeile=neu[1])
         self.zeilen[self.pos] = replace(self.zeilen[self.pos], endziffer=fz.endziffer if fz else z.endziffer,
                                         datum=z.datum, liter=z.liter, preis=z.preis,
                                         kilometerstand=z.kilometerstand, hinweis="")
         self.stand[self.pos] = "gespeichert"
+        if quelle[0]:
+            try:
+                index_merken(self.ziel, [(self.zeilen[self.pos], *quelle)])
+            except OSError:
+                pass
         if self.eintraege[self.pos] is not None:
             import offene_liste
             offene_liste.entfernen(self.eintraege[self.pos].id)
