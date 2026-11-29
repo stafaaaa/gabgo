@@ -1374,3 +1374,11 @@ def test_zusatzzeile_mit_leerer_liter_spalte_der_vorversion_wird_ergaenzt(tmp_pa
     _pdf(tmp_path / "B", "a.pdf", "Diesel 40,00 l 70,00\n1,750 €/l\nAdBlue 7,99\nSumme 77,99" + FUSS)
     erg = verarbeiten(VORLAGE, tmp_path / "B", ziel)
     assert erg.zeilen == [] and len(erg.ergaenzt) == 2 and len(_eintragungen(ziel)) == 2
+
+
+def test_belegverzeichnis_je_ziel_datei(tmp_path):
+    z = Zeile("545E", date(2026, 1, 20), "Wäsche", 11.49)
+    pa.index_merken(tmp_path / "a.xlsx", [(z, tmp_path / "x.pdf", 1)])
+    pa.index_merken(tmp_path / "b.xlsx", [(z, tmp_path / "y.pdf", 2)])
+    assert pa.index_finden(tmp_path / "a.xlsx", z) == (str(tmp_path / "x.pdf"), 1)
+    assert pa.index_finden(tmp_path / "b.xlsx", z) == (str(tmp_path / "y.pdf"), 2)

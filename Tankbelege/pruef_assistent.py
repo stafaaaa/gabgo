@@ -372,7 +372,8 @@ def index_merken(ziel: Path, eintraege) -> None:
         return
     daten = index_laden(ziel)
     for z, datei, seite in eintraege:
-        daten[_index_schluessel(z.endziffer, z.datum, z.liter, z.preis)] = [str(datei), int(seite)]
+        daten[Path(ziel).name.casefold() + "|" + _index_schluessel(z.endziffer, z.datum, z.liter, z.preis)] = \
+            [str(datei), int(seite)]
     pfad = _index_pfad(ziel)
     pfad.parent.mkdir(parents=True, exist_ok=True)
     tmp = pfad.with_name(pfad.name + ".tmp")
@@ -381,7 +382,8 @@ def index_merken(ziel: Path, eintraege) -> None:
 
 
 def index_finden(ziel: Path, p) -> tuple[str, int]:
-    v = index_laden(ziel).get(_index_schluessel(p.endziffer, p.datum, p.liter, p.preis))
+    v = index_laden(ziel).get(Path(ziel).name.casefold() + "|" +  # je Ziel-Datei, mehrere im selben Ordner möglich
+                              _index_schluessel(p.endziffer, p.datum, p.liter, p.preis))
     return (str(v[0]), int(v[1])) if isinstance(v, list) and len(v) == 2 else ("", 0)
 
 
