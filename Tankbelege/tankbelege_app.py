@@ -14,9 +14,10 @@ from tkinter import BooleanVar, PhotoImage, StringVar, Tk, filedialog, messagebo
 from tkinter.scrolledtext import ScrolledText
 
 import einstellungen
+import offene_liste
 from excel_vorlage import VorlagenFehler
 from ki_anbieter import ANBIETER, KiEinstellung
-from pruef_assistent import PruefFenster, gelbe_zeilen
+from pruef_assistent import PruefFenster
 from verarbeitung import verarbeiten, _zeile_text
 
 APP_DIR = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -141,8 +142,10 @@ class App:
         self.start_btn.pack(side="left")
         self.open_btn = ttk.Button(btns, text="Ergebnis öffnen", command=self._oeffnen, state="disabled")
         self.open_btn.pack(side="left", padx=6)
-        self.pruef_btn = ttk.Button(btns, text="Gelbe Belege prüfen", command=self._pruefen)
+        self.pruef_btn = ttk.Button(btns, text="Gelbe Belege korrigieren", command=self._pruefen)
         self.pruef_btn.pack(side="left")
+        self.leeren_btn = ttk.Button(btns, text="Liste leeren", command=self._liste_leeren)
+        self.leeren_btn.pack(side="left", padx=6)
         self.progress = ttk.Progressbar(frm, mode="determinate")
         self.progress.grid(row=5, column=0, columnspan=3, sticky="ew", pady=(10, 2))
         ttk.Label(frm, textvariable=self.status).grid(row=6, column=0, columnspan=3, sticky="w")
@@ -151,6 +154,7 @@ class App:
         frm.rowconfigure(7, weight=1)
         root.protocol("WM_DELETE_WINDOW", self._schliessen)
         root.after(100, self._poll)
+        self._offene_zaehlen(aufnehmen=True)
 
     def _merke_anbieter(self):
         self.ki_daten[self.anbieter_key] = {"modell": self.modell.get().strip(), "api_key": self.api_key.get().strip(),
@@ -275,6 +279,7 @@ class App:
                     self.status.set(f"Fertig – {len(erg.zeilen)} Zeilen, {len(erg.hinweise)} Hinweise")
                     self.start_btn.configure(state="normal")
                     self.open_btn.configure(state="normal")
+                    self._offene_zaehlen()
                 elif ev[0] == "error":
                     self._schreibe("FEHLER: " + ev[1])
                     self.status.set("Fehler")
@@ -284,19 +289,51 @@ class App:
             pass
         self.root.after(100, self._poll)
 
-    def _pruefen(self):
+    def _aktuelles_ziel(self) -> Path:
         feld = self.ziel.get().strip()
-        ziel = Path(feld) if feld else (self.letztes_ziel or standard_ziel())
-        if not ziel.exists():
-            return messagebox.showinfo("Gelbe Belege prüfen", f"{ziel.name} gibt es noch nicht – bitte zuerst importieren.")
+        return Path(feld) if feld else (self.letztes_ziel or standard_ziel())
+
+    def _offene_zaehlen(self, aufnehmen: bool = False) -> list:
+        """Offene gelbe Belege aller Stapel; aufnehmen: alle Einträge mit ihren Dateien abgleichen. Gibt es noch
+        keine Liste, kommen die gelben Zeilen der aktuellen Ziel-Datei (aus Importen vor dieser Liste) hinein."""
         try:
-            if not gelbe_zeilen(ziel):
-                return messagebox.showinfo("Gelbe Belege prüfen", f"In {ziel.name} sind keine gelben Zeilen.")
+            if aufnehmen:
+                ziel = self._aktuelles_ziel()
+                if ziel.is_file() and not offene_liste.pfad().exists():
+                    belege = self.belege.get().strip()
+                    offene_liste.aufnehmen(ziel, Path(belege) if belege else None)
+                liste = offene_liste.abgleichen()
+            else:
+                liste = offene_liste.laden()
+        except Exception as exc:
+            self._schreibe(f"Offene Prüfungen nicht lesbar: {exc}")
+            liste = []
+        n = len(liste)
+        self.pruef_btn.configure(text=f"Gelbe Belege korrigieren ({n} offen)" if n else "Gelbe Belege korrigieren",
+                                 state="normal" if n else "disabled")
+        self.leeren_btn.configure(state="normal" if n else "disabled")
+        return liste
+
+    def _pruefen(self):
+        liste = self._offene_zaehlen(aufnehmen=True)
+        if not liste:
+            return messagebox.showinfo("Gelbe Belege korrigieren", "Es sind keine gelben Belege offen.")
+        try:
             belege = Path(self.belege.get().strip()) if self.belege.get().strip() else None
-            PruefFenster(self.root, ziel, belege,
-                         bei_aenderung=lambda: self._schreibe(f"Prüf-Assistent: Zeile in {ziel.name} gespeichert."))
+            fenster = PruefFenster(self.root, belege_ordner=belege, eintraege=liste,
+                                   bei_aenderung=lambda: (self._schreibe("Prüf-Assistent: Zeile gespeichert."),
+                                                          self._offene_zaehlen()))
+            fenster.win.bind("<Destroy>", lambda e: e.widget is fenster.win and self._offene_zaehlen(), add="+")
         except Exception as exc:
             messagebox.showerror("Fehler", str(exc))
+
+    def _liste_leeren(self):
+        n = offene_liste.anzahl()
+        if n and messagebox.askyesno("Liste leeren", f"{n} offene Belege aus der Liste entfernen?\n\nDie gelben "
+                                     "Prüfhinweise in den Excel-Dateien bleiben stehen."):
+            offene_liste.leeren()
+            self._schreibe(f"Liste der offenen Prüfungen geleert ({n} Einträge).")
+            self._offene_zaehlen()
 
     def _oeffnen(self):
         if self.letztes_ziel and self.letztes_ziel.exists():

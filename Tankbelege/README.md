@@ -68,7 +68,7 @@ Unnötige gelbe Markierungen vermeidet die App so:
 **Prüfen ohne PDF-Fenster:** Zu jeder gelben Zeile speichert die App die Belegseite als zugeschnittenes Bild
 (200 dpi, ohne weiße Ränder) in `Belege_Vorschau\` neben der Ziel-Datei. Der Prüfhinweis in Spalte H ist ein
 Link darauf (`=HYPERLINK("Belege_Vorschau/<Datei>_S<Seite>.png"; "* Bitte prüfen …")`); ein Klick öffnet nur das
-kleine Bild. Der Knopf **„Gelbe Belege prüfen“** öffnet ein schmales Fenster (immer im Vordergrund, rechts am
+kleine Bild. Der Knopf **„Gelbe Belege korrigieren (N offen)“** öffnet ein schmales Fenster (immer im Vordergrund, rechts am
 Bildschirmrand) mit dem Beleg (Mausrad: Zoom, Ziehen: verschieben, „Drehen“) und den Feldern Endziffer, Datum,
 Liter, Preis und Kilometerstand. Unsichere Felder sind im Beleg farbig umrahmt und beschriftet (z. B. „Preis?“);
 die Position stammt aus den OCR-Wortkoordinaten bzw. aus den Koordinaten, die eine Vision-KI mitliefert, und
@@ -78,6 +78,14 @@ Stelle; dazu gibt es „+“, „−“ und „Markierte Stelle“. Fehlt ein Fe
 Prüfhinweis (damit verschwindet die gelbe Markierung) und lädt den nächsten gelben Beleg. Ist die Ziel-Datei
 dabei in Excel geöffnet, ändert die App die Zeile direkt im offenen Excel und speichert dort (Windows); sonst
 schreibt sie in die Datei.
+**Offene Liste über alle Stapel:** Jeder Import ergänzt die Datei `offene_pruefungen.json` im Einstellungsordner
+(`%APPDATA%\Tankbelege\`) um seine gelben Belege – mit Ziel-Datei und Zeile, PDF-Pfad und Seite, erkannten Werten,
+Prüfhinweis und Markierungen. Ältere Einträge bleiben erhalten, auch aus anderen Ziel-Dateien und nach einem Neustart.
+Der Knopf zeigt die Gesamtzahl und öffnet alle offenen Belege nacheinander; jeder wird in seine eigene Ziel-Datei
+und Zeile gespeichert und danach aus der Liste entfernt. „Überspringen“ lässt ihn in der Liste. Hat man eine
+Zeile direkt in Excel korrigiert oder die Tabelle sortiert, gleicht die App das beim Öffnen ab. „Liste leeren“
+verwirft alle Einträge (z. B. alte Tests); die Prüfhinweise in Excel bleiben dabei stehen. Gelbe Zeilen aus
+Importen vor dieser Version übernimmt die App beim ersten Start aus der eingestellten Ziel-Datei.
 Während eines Imports liegt neben der Ziel-Datei eine Sperrdatei `<Ziel>.xlsx.lock`. Ein zweiter Import in
 dieselbe Datei bricht dann mit einem Hinweis ab, statt Einträge zu überschreiben. Eine von einem abgestürzten
 Import liegen gebliebene Sperre wird nach 10 Minuten ohne Lebenszeichen automatisch entfernt.

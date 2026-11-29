@@ -306,12 +306,19 @@ def _vorschau_pfad(ziel: Path, link: str) -> Path | None:
     return Path(ziel).parent / VORSCHAU_ORDNER / m.group(1) if m and ".." not in m.group(1) else None
 
 
-def bild_laden(p: PruefZeile, ziel: Path, belege_ordner: Path | None) -> Image.Image | None:
-    """Gespeicherter Ausschnitt, sonst die Seite aus dem Belege-Ordner (z. B. bei älteren Prüfhinweisen)."""
+def bild_laden(p: PruefZeile, ziel: Path, belege_ordner: Path | None, pdf: str = "", seite: int = 0
+               ) -> Image.Image | None:
+    """Gespeicherter Ausschnitt, sonst die beim Import gemerkte Belegdatei bzw. die Seite aus dem Belege-Ordner
+    (z. B. bei älteren Prüfhinweisen)."""
     bild = _vorschau_pfad(ziel, p.vorschau)
     if bild and bild.is_file():
         with Image.open(bild) as im:
             return im.convert("RGB")
+    if pdf and seite and Path(pdf).is_file():
+        try:
+            return zuschneiden(seitenbild(Path(pdf), seite))
+        except Exception:
+            pass
     q = p.quelle()
     # nur einfache Dateinamen im Belege-Ordner, keine Netzwerk- oder absoluten Pfade aus der Arbeitsmappe
     if q and belege_ordner and re.fullmatch(r"[^\\/:]+", q[0]) and (Path(belege_ordner) / q[0]).is_file():
@@ -476,12 +483,21 @@ class PruefFenster:
     FELDER = [("endziffer", "Endziffer"), ("datum", "Datum (TT.MM.JJJJ)"), ("liter", "Liter"),
               ("preis", "Preis (€)"), ("km", "Kilometerstand")]
 
-    def __init__(self, master, ziel: Path, belege_ordner: Path | None = None, bei_aenderung=lambda: None):
+    def __init__(self, master, ziel: Path | None = None, belege_ordner: Path | None = None,
+                 bei_aenderung=lambda: None, eintraege=None):
+        """Gelbe Zeilen einer Ziel-Datei – oder (eintraege) die offenen Belege aus offene_liste, auch aus
+        mehreren Ziel-Dateien; gespeicherte werden dort entfernt, übersprungene bleiben offen."""
         import tkinter as tk
         from tkinter import ttk
         self.tk = tk
-        self.ziel, self.belege_ordner, self.bei_aenderung = Path(ziel), belege_ordner, bei_aenderung
-        self.zeilen = gelbe_zeilen(self.ziel)
+        self.belege_ordner, self.bei_aenderung = belege_ordner, bei_aenderung
+        if eintraege is None:
+            self.zeilen = gelbe_zeilen(Path(ziel))
+            self.ziele, self.eintraege = [Path(ziel)] * len(self.zeilen), [None] * len(self.zeilen)
+        else:
+            self.zeilen = [e.pruefzeile() for e in eintraege]
+            self.ziele, self.eintraege = [Path(e.ziel) for e in eintraege], list(eintraege)
+        self.ziel = self.ziele[0] if self.ziele else (Path(ziel) if ziel else None)
         self.pos, self.uebersprungen = 0, 0
         self.bild: Image.Image | None = None
         self.zoom, self.drehung, self.auto_einpassen, self.auto_marke = 1.0, 0, True, False
@@ -490,7 +506,7 @@ class PruefFenster:
         self.aktiv = -1  # Index der zuletzt angesprungenen Markierung
 
         w = self.win = tk.Toplevel(master)
-        w.title("Gelbe Belege prüfen")
+        w.title("Gelbe Belege korrigieren")
         faktor = max(w.winfo_fpixels("1i") / 96, 1.0)  # Windows-Skalierung 125 %/150 %: Fenster mitwachsen lassen
         breite = min(round(self.BREITE * faktor), w.winfo_screenwidth())
         h = min(round(self.HOEHE * faktor), w.winfo_screenheight() - round(80 * faktor))
@@ -560,8 +576,9 @@ class PruefFenster:
             for var in self.felder.values():
                 var.set("")
             return
-        p = self.zeilen[self.pos]
-        self.titel.set(f"Beleg {self.pos + 1} von {len(self.zeilen)} – Excel-Zeile {p.zeile}")
+        p, self.ziel, eintrag = self.zeilen[self.pos], self.ziele[self.pos], self.eintraege[self.pos]
+        datei = f"{self.ziel.name}, " if len(set(self.ziele)) > 1 else ""
+        self.titel.set(f"Beleg {self.pos + 1} von {len(self.zeilen)} – {datei}Excel-Zeile {p.zeile}")
         self.hinweis.configure(text=p.hinweis.removeprefix("* "))
         def zahl(v, stellen=2):
             return "" if v is None else v if isinstance(v, str) else f"{v:.{stellen}f}".replace(".", ",")
@@ -570,8 +587,9 @@ class PruefFenster:
         self.felder["liter"].set(zahl(p.liter))
         self.felder["preis"].set(zahl(p.preis))
         self.felder["km"].set("" if p.kilometerstand is None else str(int(p.kilometerstand)))
-        self.bild = bild_laden(p, self.ziel, self.belege_ordner)
-        self.marken, self.aktiv = markierungen(p, self.ziel, self.bild), -1
+        self.bild = bild_laden(p, self.ziel, self.belege_ordner, *((eintrag.pdf, eintrag.seite) if eintrag else ()))
+        gemerkt = [m for m in eintrag.marken if isinstance(m, dict)] if eintrag and eintrag.marken else None
+        self.marken, self.aktiv = gemerkt or markierungen(p, self.ziel, self.bild), -1
         self._felder_kennzeichnen(p)
         self.drehung = 0
         # bis zum ersten eigenen Zoomen der Fenstergröße folgen (auch beim ersten Anzeigen)
@@ -703,5 +721,8 @@ class PruefFenster:
             zeile_speichern(self.ziel, self.zeilen[self.pos].zeile, z, erwartet=self.zeilen[self.pos])
         except (ValueError, VorlagenFehler, OSError) as exc:
             return messagebox.showerror("Nicht gespeichert", str(exc), parent=self.win)
+        if self.eintraege[self.pos] is not None:
+            import offene_liste
+            offene_liste.entfernen(self.eintraege[self.pos].id)
         self.bei_aenderung()
         self._weiter()
