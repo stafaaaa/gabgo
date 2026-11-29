@@ -1,4 +1,6 @@
 import json
+from dataclasses import asdict
+from datetime import date
 import shutil
 import sys
 from pathlib import Path
@@ -200,3 +202,11 @@ def test_pruef_fenster_km_als_formel(tmp_path):
         assert f.felder["km"].get() == "=G2+100"
     finally:
         root.destroy()
+
+
+def test_offene_liste_behaelt_beleg_link(tmp_path):
+    p = pa.PruefZeile(3, None, date(2026, 5, 22), 4.06, 8.03, 53909, "* Endziffer fehlt", "", "2026-05",
+                      "Belege_PDF/Belege_05_2026_S06.pdf")
+    e = ol.OffenerBeleg.aus_zeile(tmp_path / "z.xlsx", p)
+    neu = ol.OffenerBeleg(**json.loads(json.dumps(asdict(e))))
+    assert neu.pruefzeile().beleg == "Belege_PDF/Belege_05_2026_S06.pdf"

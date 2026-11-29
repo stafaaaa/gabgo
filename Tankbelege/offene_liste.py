@@ -43,16 +43,17 @@ class OffenerBeleg:
     id: str = field(default_factory=lambda: uuid.uuid4().hex)
     angelegt: str = field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
     blatt: str = pa.SHEET_EINTRAG
+    beleg: str = ""  # Link auf das Einzel-PDF (Spalte H)
 
     @classmethod
     def aus_zeile(cls, ziel: Path, p: pa.PruefZeile, pdf: str = "", seite: int = 0, marken=()) -> "OffenerBeleg":
         return cls(str(Path(ziel).resolve()), p.zeile, p.hinweis, p.endziffer,
                    p.datum.isoformat() if p.datum else None, p.liter, p.preis, p.kilometerstand,
-                   p.vorschau, pdf, seite, list(marken), blatt=p.blatt)
+                   p.vorschau, pdf, seite, list(marken), blatt=p.blatt, beleg=p.beleg)
 
     def pruefzeile(self) -> pa.PruefZeile:
         return pa.PruefZeile(self.zeile, self.endziffer, date.fromisoformat(self.datum) if self.datum else None,
-                             self.liter, self.preis, self.km, self.hinweis, self.vorschau, self.blatt)
+                             self.liter, self.preis, self.km, self.hinweis, self.vorschau, self.blatt, self.beleg)
 
     def schluessel(self) -> tuple:
         return _schluessel(self.pruefzeile())
@@ -190,7 +191,7 @@ def aufnehmen(ziel: Path, belege_ordner: Path | None = None, pdfs: dict | None =
             elif e.id in treffer:
                 t = treffer[e.id]  # Werte außerhalb des Abgleichs (km) können in Excel geändert worden sein
                 e.blatt, e.zeile, e.km, e.vorschau = t.blatt, t.zeile, t.kilometerstand, t.vorschau or e.vorschau
-                e.endziffer, e.liter, e.preis = t.endziffer, t.liter, t.preis
+                e.endziffer, e.liter, e.preis, e.beleg = t.endziffer, t.liter, t.preis, t.beleg or e.beleg
                 if not e.pdf:
                     e.pdf, e.seite = _pdf_suchen(treffer[e.id], belege_ordner, pdfs)
                 behalten.append(e)
