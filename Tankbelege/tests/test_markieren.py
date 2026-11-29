@@ -25,7 +25,8 @@ SCHRIFT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
     ("Datum: 17l09l26", date(2026, 9, 17)),
     ("Beleg-Nr. 17109126", None),
     ("28110126 10:12", date(2026, 10, 28)),
-    ("28/101126 10:12", None),  # 28.10. oder 28.01.: mehrdeutig, lieber Prüfhinweis
+    ("28/101126 10:12", None),
+    ("Datum: 17L09L26", date(2026, 9, 17)),  # 28.10. oder 28.01.: mehrdeutig, lieber Prüfhinweis
 ])
 def test_datum_mit_schraegstrich(text, erwartet):
     assert bc.parse_date(text) == erwartet
@@ -67,6 +68,11 @@ def test_tankkarten_werbung_ist_keine_tankkarte(tmp_path):
     erg = verarbeiten(VORLAGE, tmp_path / "B", tmp_path / "z.xlsx")
     (z,) = [z for _, z in erg.zeilen]
     assert "Endziffer/Kennzeichen fehlt" in z.pruefhinweis and "km fehlt" in z.pruefhinweis
+
+
+@pytest.mark.parametrize("zahlung", ["Zahlung: DKV Card - Zahlung akzeptiert", "Zahlung: Shell\nCard"])
+def test_tankkarte_bestaetigt_oder_umgebrochen(zahlung):
+    assert bc._tankkarte([l for l in TANKKARTE.replace("Zahlung: DKV Card", zahlung).splitlines() if l])
 
 
 def test_tankkarte_nur_unsichere_werte_bleiben_markiert():

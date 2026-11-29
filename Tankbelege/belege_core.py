@@ -64,8 +64,8 @@ TANKKARTE = re.compile(
     r"euroshell|shell\s*card|aral\s*(?:card|fleet)|esso\s*card|total(?:energies)?\s*card|\bbp\s*(?:plus|card)|"
     r"\bjet\s*card|star\s*card|avia\s*card|westfalen\s*card|logpay|eni\s*card|agip\s*card", re.I)
 # "Wir akzeptieren DKV, UTA …" ist keine Zahlung mit Tankkarte
-TANKKARTE_WERBUNG = re.compile(r"akzept|accept|willkommen|welcome|wir\s+nehmen|zahlungsm[öo]glich|erh[äa]ltlich|beantrag",
-                               re.I)
+TANKKARTE_WERBUNG = re.compile(r"akzeptieren|akzeptierte\s+karten|we\s+accept|accepted\s+(?:here|cards)|willkommen|"
+                               r"welcome|wir\s+nehmen|zahlungsm[öo]glich|erh[äa]ltlich|beantrag", re.I)
 
 DIGIT_MAP = str.maketrans({"O": "0", "o": "0", "D": "0", "Q": "0", "I": "1", "l": "1", "|": "1",
                            "!": "1", "S": "5", "s": "5", "$": "5", "B": "8", "Z": "2", "z": "2",
@@ -311,7 +311,7 @@ def _slash_lesarten(roh: str) -> list[tuple[str, str, str]]:
                     continue
                 d, sep1, mo = roh[:2], roh[2:2 + s1], roh[2 + s1:4 + s1]
                 sep2, y = roh[4 + s1:4 + s1 + s2], roh[4 + s1 + s2:]
-                if (d + mo + y).isdigit() and all(c in _SL for c in sep1 + sep2):
+                if (d + mo + y).isdigit() and all(c in _SL for c in (sep1 + sep2).replace("L", "l").replace("i", "I")):
                     out.append((d, mo, y))
     return out
 
@@ -341,6 +341,15 @@ def parse_date(text: str) -> date | None:
     return None
 
 
+def _tankkarte(lines: list[str]) -> bool:
+    """Mit Tankkarte bezahlt? Auch über einen Zeilenumbruch ("Shell" / "Card"), Werbezeilen zählen nicht."""
+    for i, l in enumerate(lines):
+        for t in (l, " ".join(lines[i:i + 2])):
+            if TANKKARTE.search(t) and not TANKKARTE_WERBUNG.search(t):
+                return True
+    return False
+
+
 def parse_text(text: str, fahrzeuge: FahrzeugListe) -> BelegDaten:
     daten = BelegDaten()
     lines = [l.strip() for l in text.splitlines() if l.strip()]
@@ -349,7 +358,7 @@ def parse_text(text: str, fahrzeuge: FahrzeugListe) -> BelegDaten:
     if note:
         daten.hinweise.append(note)
     daten.datum = parse_date(text)
-    daten.tankkarte = any(TANKKARTE.search(l) and not TANKKARTE_WERBUNG.search(l) for l in lines)
+    daten.tankkarte = _tankkarte(lines)
 
     summen, benutzt = _posten(lines)
     daten.waesche_preis = summen.pop(WAESCHE, None)
