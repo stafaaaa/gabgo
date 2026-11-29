@@ -1676,3 +1676,8 @@ def test_gesamt_inkl_pfand_ist_kein_pfandbetrag(fz):
 def test_pfandrueckgabe_erhoeht_abgeleiteten_kraftstoffbetrag(fz):
     d = parse("*DIESEL\n1,889 EUR/Liter\n61,71 Liter\nPfandrückgabe -0,25\nTOTAL 116,32 EUR", fz)
     assert d.kraftstoff_preis == 116.57
+
+
+def test_bindestrich_im_pfandartikel_ist_keine_rueckgabe(fz):
+    d = parse("*DIESEL\n1,889 EUR/Liter\n51,71 Liter\n1-Weg-Pfand 0,25\nTOTAL 116,82 EUR", fz)
+    assert d.kraftstoff_preis == 116.57

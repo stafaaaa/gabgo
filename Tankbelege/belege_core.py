@@ -372,7 +372,7 @@ def _pfand_betrag(lines: list[str]) -> float:
     for l in lines:
         if not PFAND_WORDS.search(l) or TOTAL_WORDS.search(l) or not amounts(l):
             continue
-        rueck = re.search(r"r[üu]ck|return|gutschrift|-\s*\d|\d\s*-(?!\d)", l, re.I)
+        rueck = re.search(r"r[üu]ck|return|gutschrift|-\s*\d+[,.]\d{2}\b|\d[,.]\d{2}\s*-(?!\d)", l, re.I)
         betrag += -amounts(l)[-1] if rueck else amounts(l)[-1]
     return round(betrag, 2)
 
