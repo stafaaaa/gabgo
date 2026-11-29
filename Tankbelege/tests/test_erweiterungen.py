@@ -1402,3 +1402,13 @@ def test_belegverzeichnis_findet_leere_liter_und_alte_schluessel(tmp_path):
     alt = {pa._index_schluessel("1800", date(2026, 1, 21), 30.0, 52.5): [str(tmp_path / "y.pdf"), 2]}
     (tmp_path / pa.VORSCHAU_ORDNER / pa.INDEX_DATEI).write_text(json.dumps(alt), encoding="utf-8")
     assert pa.index_finden(ziel, Zeile(1800, date(2026, 1, 21), 30.0, 52.5)) == (str(tmp_path / "y.pdf"), 2)
+
+
+def test_zusatzzeile_nach_sortieren_wird_nicht_doppelt_gebucht(tmp_path):
+    ziel = tmp_path / "z.xlsx"
+    d = date(2026, 1, 20)
+    ExcelVorlage(VORLAGE).speichern(ziel, [Zeile(None, d, "Wäsche", 7.99, 11836), Zeile(None, d, 40.0, 70.0, 11836)])
+    _pdf(tmp_path / "B", "a.pdf", "Diesel 40,00 l 70,00\n1,750 €/l\nAdBlue 7,99\nSumme 77,99" + FUSS)
+    erg = verarbeiten(VORLAGE, tmp_path / "B", ziel)
+    assert erg.zeilen == [] and len(erg.ergaenzt) == 1 and len(_eintragungen(ziel)) == 2
+    assert any("nicht direkt unter dem Beleg" in h for h in erg.hinweise)
