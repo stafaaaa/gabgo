@@ -839,14 +839,14 @@ def _spalten_verschieben(sheet: str, ab: int) -> str:
         return re.sub(r"(\$?)([A-Z]{1,3})(\$?\d+)", lambda r: r.group(1) + (
             _col_name(_col_nr(r.group(2)) + 1) if _col_nr(r.group(2)) >= ab else r.group(2)) + r.group(3), m.group(0))
     sheet = re.sub(r'(?:sqref|ref)="[^"]*"', bereich, sheet)
-    sheet = re.sub(r"(<(f|calculatedColumnFormula)\b[^>]*>)(.*?)(</\2>)",
+    sheet = re.sub(r"(<(f|calculatedColumnFormula)\b[^>]*(?<!/)>)(.*?)(</\2>)",
                    lambda m: m.group(1) + _formel_verschieben(m.group(3), ab) + m.group(4), sheet, flags=re.S)
     sheet = sheet.replace(escape(PRUEF_FORMEL_ALT), escape(PRUEF_FORMEL)).replace(PRUEF_FORMEL_ALT, PRUEF_FORMEL)
     return re.sub(r'spans="(\d+):(\d+)"', lambda m: f'spans="{m.group(1)}:{int(m.group(2)) + (int(m.group(2)) >= ab)}"',
                   sheet)
 
 
-FORMEL_BEZUG = re.compile(r"(?<![\w.!$'\]])(\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?|\$?[A-Z]{1,3}:\$?[A-Z]{1,3})"
+FORMEL_BEZUG = re.compile(r"(?<![\w.!$':\]])(\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?|\$?[A-Z]{1,3}:\$?[A-Z]{1,3})"
                           r"(?![\w(!])")
 
 
