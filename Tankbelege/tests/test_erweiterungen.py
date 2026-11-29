@@ -1282,3 +1282,11 @@ def test_eigener_waschbeleg_neben_kombibeleg_im_stapel(tmp_path):
     _pdf(tmp_path / "B", "b.pdf", "Glanzwäsche 11,49\nSumme 11,49" + FUSS)
     erg = verarbeiten(VORLAGE, tmp_path / "B", tmp_path / "z.xlsx")
     assert [(z.liter, z.zusatz) for _, z in erg.zeilen] == [(56.37, False), ("Wäsche", True), ("Wäsche", False)]
+
+
+def test_frueherer_gesamtsummen_import_ohne_endziffer_wird_nicht_doppelt_gebucht(tmp_path):
+    ziel = tmp_path / "z.xlsx"
+    ExcelVorlage(VORLAGE).speichern(ziel, [Zeile(None, date(2026, 1, 20), 56.37, 112.9, 11836)])
+    _pdf(tmp_path / "B", "a.pdf", "Super 56,37 l 101,41\n1,799 €/l\nGlanzwäsche 11,49\nSumme 112,90" + FUSS)
+    erg = verarbeiten(VORLAGE, tmp_path / "B", ziel)
+    assert erg.zeilen == [] and len(_eintragungen(ziel)) == 1

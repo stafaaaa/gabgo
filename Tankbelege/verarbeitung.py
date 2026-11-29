@@ -325,7 +325,8 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
             continue
         gesamt = _gesamtzeile(daten)
         gk = schluessel(gesamt.key()) if gesamt else None
-        if gk in vorher and any(schluessel(z.key()) != gk for z in pz):
+        ohne_ez = gesamt is not None and any(_ohne_endziffer_gleich(k, gesamt.key()) for n, k, _ in excel.eintrag_zeilen)
+        if (gk in vorher or ohne_ez) and any(schluessel(z.key()) != gk for z in pz):
             ergebnis.duplikate += 1
             hinweise.append(f"{seite.name}: steht schon als eine Zeile mit der Gesamtsumme in der Datei (früherer "
                             f"Import) – übersprungen ({_zeile_text(gesamt)})")
