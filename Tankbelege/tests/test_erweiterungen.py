@@ -17,6 +17,7 @@ import einstellungen  # noqa: E402
 import ki_anbieter  # noqa: E402
 import pruef_assistent as pa  # noqa: E402
 from excel_vorlage import ExcelVorlage, VorlagenFehler, Zeile  # noqa: E402
+from conftest import belegblatt, belegzeilen  # noqa: E402
 from verarbeitung import pruefe_ziel_frei, verarbeiten, zeilen_aus_beleg  # noqa: E402
 
 VORLAGE = ROOT / "Tanken_neu - Kopie.xlsx"
@@ -120,7 +121,7 @@ def test_unbekanntes_fahrzeug_wird_angelegt(tmp_path):
     assert [liste.cell(letzte, c).value for c in (1, 2, 3)] == [4711, "GE EL 4711", "Neu"]
     vorher = openpyxl.load_workbook(VORLAGE)["Liste KfZ_Fahrer"]
     assert [c.value for c in liste[letzte - 1]][:3] == [c.value for c in vorher[letzte - 1]][:3]
-    ws = openpyxl.load_workbook(ziel)["Eintragungen"]
+    ws = belegblatt(ziel, "2026-03")
     bereich = int(ws["B3"].value.split("$C$")[1].split(",")[0])
     assert bereich >= letzte
     assert "neu angelegt" in erg.pruefung.read_text(encoding="utf-8-sig")
@@ -369,7 +370,7 @@ def test_390_und_390e_sind_dasselbe_fahrzeug_fuer_duplikate(tmp_path):
 
 
 def _eintragungen(ziel):
-    return [r for r in openpyxl.load_workbook(ziel)["Eintragungen"].iter_rows(min_row=3, max_col=8, values_only=True)]
+    return belegzeilen(ziel)
 
 
 def test_pruefhinweis_in_spalte_h_und_gelb(tmp_path):
@@ -382,15 +383,15 @@ def test_pruefhinweis_in_spalte_h_und_gelb(tmp_path):
     assert pa._hinweis_aus_zelle(zeile[7]) == (
         "* Bitte prüfen/vervollständigen: Handschrift/km fehlt oder unleserlich (a.pdf, Seite 1)",
         "Belege_Vorschau/a_S1.png")
-    ws = openpyxl.load_workbook(ziel)["Eintragungen"]
-    assert ws["H1"].value == "Prüfhinweis" and ws.tables["Tabelle6"].ref == "A1:H3"
+    ws = belegblatt(ziel)
+    assert ws["H1"].value == "Prüfhinweis" and ws.tables["Tankbelege_2026_01"].ref == "A1:H3"
     regeln = [r for cf in ws.conditional_formatting for r in cf.rules]
     assert [r.formula for r in regeln] == [['LEFT($H3,1)="*"']]
     assert regeln[0].dxf.fill.bgColor.rgb == "FFFFF2CC"
     assert "Mit Prüfhinweis (gelb):    1 Zeilen" in erg.zusammenfassung()
     _pdf(belege, "b.pdf", "Super 30,00 l 52,50\n1,750 €/l\nSumme 52,50\n21.01.2026\nKennzeichen GE EL 1800")
     verarbeiten(VORLAGE, belege, ziel)
-    ws = openpyxl.load_workbook(ziel)["Eintragungen"]
+    ws = belegblatt(ziel)
     assert len([r for cf in ws.conditional_formatting for r in cf.rules]) == 1 and ws.max_row == 4
 
 
@@ -400,13 +401,13 @@ def test_vollstaendiger_beleg_ohne_pruefhinweis(tmp_path):
     ziel = tmp_path / "z.xlsx"
     verarbeiten(VORLAGE, belege, ziel)
     assert _eintragungen(ziel)[0][7] is None
-    ws = openpyxl.load_workbook(ziel)["Eintragungen"]
+    ws = belegblatt(ziel)
     assert ws["H1"].value == "Prüfhinweis" and len(list(ws.conditional_formatting)) == 1
-    t = ws.tables["Tabelle6"]
+    t = ws.tables["Tankbelege_2026_01"]
     assert t.ref == "A1:H3" and [c.name for c in t.tableColumns][-2:] == ["Kilometerstand", "Prüfhinweis"]
     assert ws["B3"].value.startswith("=VLOOKUP")
     verarbeiten(VORLAGE, belege, ziel)  # Zieldatei mit 8 Spalten wird weitergeführt
-    t = openpyxl.load_workbook(ziel)["Eintragungen"].tables["Tabelle6"]
+    t = belegblatt(ziel).tables["Tankbelege_2026_01"]
     assert len(t.tableColumns) == 8 and t.tableColumns[-1].id == 8
 
 
@@ -421,7 +422,7 @@ def test_fehlende_endziffer_wird_mit_hinweis_eingetragen(tmp_path):
     # zweiter Lauf: nicht doppelt, auch nachdem die Endziffer von Hand ergänzt wurde
     assert verarbeiten(VORLAGE, belege, ziel).zeilen == []
     wb = openpyxl.load_workbook(ziel)
-    wb["Eintragungen"]["A3"] = 1800
+    wb["2026-01"]["A3"] = 1800
     wb.save(ziel)
     assert verarbeiten(VORLAGE, belege, ziel).zeilen == []
 
@@ -604,12 +605,12 @@ def test_vorhandene_zeile_ohne_endziffer_wird_ergaenzt(tmp_path):
     assert zeile[0] is None and pa._hinweis_aus_zelle(zeile[7])[0].startswith("* ")
     _pdf(belege, "b.pdf", MIT_KZ)
     erg = verarbeiten(VORLAGE, belege, ziel)
-    assert erg.zeilen == [] and [n for n, _ in erg.ergaenzt] == [3]
+    assert erg.zeilen == [] and [n for n, _ in erg.ergaenzt] == [("2026-01", 3)]
     (zeile,) = _eintragungen(ziel)
     assert (zeile[0], zeile[4], zeile[5], zeile[6], zeile[7] or None) == (1800, 40.0, 71.96, 5000, None)
-    ws = openpyxl.load_workbook(ziel)["Eintragungen"]
-    assert ws["B3"].value.startswith("=VLOOKUP") and ws.tables["Tabelle6"].ref == "A1:H3"
-    assert "In Zeilen ohne Endziffer ergänzt: 3" in erg.zusammenfassung()
+    ws = belegblatt(ziel)
+    assert ws["B3"].value.startswith("=VLOOKUP") and ws.tables["Tankbelege_2026_01"].ref == "A1:H3"
+    assert "In Zeilen ohne Endziffer ergänzt: Reiter 2026-01, Zeile 3" in erg.zusammenfassung()
     assert verarbeiten(VORLAGE, belege, ziel).zeilen == []
 
 
@@ -623,7 +624,7 @@ def test_bildausschnitt_und_link_in_spalte_h(tmp_path):
     bild = ziel.parent / "Belege_Vorschau" / name
     with Image.open(bild) as im:
         assert im.width < 900 and im.height < 600  # A4 bei 200 dpi wäre 1654 x 2339, zugeschnitten auf den Text
-    ws = openpyxl.load_workbook(ziel)["Eintragungen"]
+    ws = belegblatt(ziel)
     assert ws["H3"].value.startswith(f'=HYPERLINK("Belege_Vorschau/{name}","* Bitte prüfen')
     regeln = [r for cf in ws.conditional_formatting for r in cf.rules]
     assert [r.formula for r in regeln] == [['LEFT($H3,1)="*"']]
@@ -678,17 +679,18 @@ def _gelbe_datei(tmp_path):
 def test_pruef_assistent_speichert_zeile_und_entfernt_gelb(tmp_path):
     belege, ziel = _gelbe_datei(tmp_path)
     assert [p.zeile for p in pa.gelbe_zeilen(ziel)] == [3, 4]
-    assert pa.zeile_speichern(ziel, 3, pa.werte_lesen("545E", "20.01.2026", "40,00", "71,96", "11900")) == "datei"
+    assert pa.zeile_speichern(ziel, 3, pa.werte_lesen("545E", "20.01.2026", "40,00", "71,96", "11900"),
+                              blatt="2026-01") == "datei"
     zeilen = _eintragungen(ziel)
     assert (zeilen[0][0], zeilen[0][3].date(), zeilen[0][4], zeilen[0][5], zeilen[0][6], zeilen[0][7]) == \
         ("545E", date(2026, 1, 20), 40.0, 71.96, 11900, None)
     assert [p.zeile for p in pa.gelbe_zeilen(ziel)] == [4]
-    ws = openpyxl.load_workbook(ziel)["Eintragungen"]
-    assert ws["B3"].value.startswith("=VLOOKUP") and ws.tables["Tabelle6"].ref == "A1:H4"
+    ws = belegblatt(ziel)
+    assert ws["B3"].value.startswith("=VLOOKUP") and ws.tables["Tankbelege_2026_01"].ref == "A1:H4"
     assert ws["D3"].number_format == ws["D4"].number_format
     wb = openpyxl.load_workbook(ziel, data_only=True)
-    assert wb["Eintragungen"]["B3"].value == "GE EL 545E"
-    pa.zeile_speichern(ziel, 4, pa.werte_lesen("1800", "21.01.2026", "30", "52,50", ""))
+    assert wb["2026-01"]["B3"].value == "GE EL 545E"
+    pa.zeile_speichern(ziel, 4, pa.werte_lesen("1800", "21.01.2026", "30", "52,50", ""), blatt="2026-01")
     assert pa.gelbe_zeilen(ziel) == [] and len(_eintragungen(ziel)) == 2
     assert verarbeiten(VORLAGE, belege, ziel).zeilen == []  # erneuter Import: nichts doppelt
 
@@ -726,7 +728,8 @@ def test_pruef_assistent_nutzt_geoeffnetes_excel(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "win32com.client", client)
     monkeypatch.setitem(sys.modules, "pythoncom", pythoncom)
     vorher = ziel.read_bytes()
-    assert pa.zeile_speichern(ziel, 3, pa.werte_lesen("1800", "20.01.2026", "40", "71,96", "")) == "excel"
+    assert pa.zeile_speichern(ziel, 3, pa.werte_lesen("1800", "20.01.2026", "40", "71,96", ""),
+                              blatt="2026-01") == "excel"
     assert zellen["A3"] == 1800 and zellen["E3"] == 40.0 and zellen["G3"] is None and zellen["H3"] is None
     assert gespeichert == [1] and ziel.read_bytes() == vorher
 
@@ -743,12 +746,12 @@ def test_pruef_fenster(tmp_path):
         f = pa.PruefFenster(root, ziel, belege)
         root.update()
         assert f.win.attributes("-topmost") and f.bild is not None
-        assert f.titel.get() == "Beleg 1 von 2 – Excel-Zeile 3"
+        assert f.titel.get() == "Beleg 1 von 2 – Reiter 2026-01, Zeile 3"
         f._zoomen(1.15)
         f._drehen()
         f.felder["endziffer"].set("1800")
         f._speichern()
-        assert f.titel.get() == "Beleg 2 von 2 – Excel-Zeile 4"
+        assert f.titel.get() == "Beleg 2 von 2 – Reiter 2026-01, Zeile 4"
         f._ueberspringen()
         assert f.titel.get() == "Keine weiteren gelben Belege – 1 übersprungen, noch offen."
         assert [p.zeile for p in pa.gelbe_zeilen(ziel)] == [4]
@@ -772,19 +775,19 @@ def test_pruef_fenster_zurueck(tmp_path):
         f.felder["endziffer"].set("1800")
         f.felder["km"].set("11900")
         f._speichern()
-        assert f.titel.get() == "Beleg 2 von 2 – Excel-Zeile 4" and str(f.zurueck_btn["state"]) == "normal"
+        assert f.titel.get() == "Beleg 2 von 2 – Reiter 2026-01, Zeile 4" and str(f.zurueck_btn["state"]) == "normal"
         f._ueberspringen()
         assert f.uebersprungen == 1
         f._zurueck()  # zurück zum übersprungenen Beleg
-        assert f.titel.get() == "Beleg 2 von 2 – Excel-Zeile 4 (übersprungen)" and f.bild is not None
+        assert f.titel.get() == "Beleg 2 von 2 – Reiter 2026-01, Zeile 4 (übersprungen)" and f.bild is not None
         f._zurueck()  # zweiter Schritt: der gespeicherte Beleg mit den gespeicherten Werten
-        assert f.titel.get() == "Beleg 1 von 2 – Excel-Zeile 3 (gespeichert)"
+        assert f.titel.get() == "Beleg 1 von 2 – Reiter 2026-01, Zeile 3 (gespeichert)"
         assert str(f.zurueck_btn["state"]) == "disabled"
         assert (f.felder["endziffer"].get(), f.felder["km"].get()) == ("1800", "11900")
         assert f.bild is bild1 and f.marken == marken1
         f.felder["preis"].set("72,96")
         f._speichern()  # erneut speichern: dieselbe Zeile
-        assert f.titel.get() == "Beleg 2 von 2 – Excel-Zeile 4 (übersprungen)"
+        assert f.titel.get() == "Beleg 2 von 2 – Reiter 2026-01, Zeile 4 (übersprungen)"
         zeilen = _eintragungen(ziel)
         assert len(zeilen) == 2 and (zeilen[0][0], zeilen[0][5], zeilen[0][6]) == (1800, 72.96, 11900)
         assert [p.zeile for p in pa.gelbe_zeilen(ziel)] == [4]
@@ -845,7 +848,7 @@ def test_ergaenzen_mit_abweichendem_km_bleibt_gelb(tmp_path):
     verarbeiten(VORLAGE, belege, ziel)
     _pdf(tmp_path / "B2", "b.pdf", MIT_KZ)
     erg = verarbeiten(VORLAGE, tmp_path / "B2", ziel)
-    assert [n for n, _ in erg.ergaenzt] == [3]
+    assert [n for n, _ in erg.ergaenzt] == [("2026-01", 3)]
     (zeile,) = _eintragungen(ziel)
     assert zeile[0] == 1800 and zeile[6] == 4000
     assert "Kilometerstand abweichend (Excel 4000, Beleg 5000)" in pa._hinweis_aus_zelle(zeile[7])[0]

@@ -12,7 +12,8 @@ from pathlib import Path
 import pymupdf
 from PIL import Image, ImageFilter, ImageOps
 
-from excel_vorlage import ERSTE_DATENZEILE, SHEET_EINTRAG, ExcelVorlage, VorlagenFehler, Zeile, sicherung_anlegen
+from excel_vorlage import (ERSTE_DATENZEILE, MONAT_RE, SHEET_EINTRAG, ExcelVorlage, VorlagenFehler, Zeile, monat,
+                           sicherung_anlegen)
 
 VORSCHAU_ORDNER = "Belege_Vorschau"
 VORSCHAU_DPI = 200
@@ -267,6 +268,10 @@ class PruefZeile:
     kilometerstand: int | None
     hinweis: str
     vorschau: str = ""
+    blatt: str = SHEET_EINTRAG
+
+    def ort(self) -> str:
+        return ort_text((self.blatt, self.zeile))
 
     def quelle(self) -> tuple[str, int] | None:
         m = QUELLE_RE.search(self.hinweis)
@@ -286,12 +291,24 @@ def _hinweis_aus_zelle(v) -> tuple[str, str]:
     return v, ""
 
 
-def _zeilen_werte(ziel: Path, n: int) -> list:
+def ort_text(ref: tuple[str, int]) -> str:
+    """("2026-01", 4) -> "Reiter 2026-01, Zeile 4"."""
+    return f"Reiter {ref[0]}, Zeile {ref[1]}"
+
+
+def beleg_blaetter(namen) -> list[str]:
+    """Blätter mit Belegzeilen: "Eintragungen" (Zeilen ohne Datum) und die Monats-Reiter."""
+    return [n for n in namen if n == SHEET_EINTRAG] + sorted(n for n in namen if MONAT_RE.fullmatch(n))
+
+
+def _zeilen_werte(ziel: Path, n: int, blatt: str = SHEET_EINTRAG) -> list:
     """Werte A, D, E, F, G der Zeile n."""
     import openpyxl
     wb = openpyxl.load_workbook(ziel)
     try:
-        ws = wb[SHEET_EINTRAG]
+        if blatt not in wb.sheetnames:
+            return [None] * 5
+        ws = wb[blatt]
         return [ws.cell(n, c).value for c in (1, 4, 5, 6, 7)]
     finally:
         wb.close()
@@ -302,14 +319,15 @@ def gelbe_zeilen(ziel: Path) -> list[PruefZeile]:
     wb = openpyxl.load_workbook(ziel)
     try:
         aus = []
-        for n, r in enumerate(wb[SHEET_EINTRAG].iter_rows(min_row=ERSTE_DATENZEILE, max_col=8, values_only=True),
-                              ERSTE_DATENZEILE):
-            r = tuple(r) + (None,) * (8 - len(r))
-            text, link = _hinweis_aus_zelle(r[7])
-            if not text.startswith("*"):
-                continue
-            d = r[3].date() if isinstance(r[3], datetime) else r[3] if isinstance(r[3], date) else None
-            aus.append(PruefZeile(n, r[0], d, r[4], r[5], r[6], text, link))
+        for blatt in beleg_blaetter(wb.sheetnames):
+            for n, r in enumerate(wb[blatt].iter_rows(min_row=ERSTE_DATENZEILE, max_col=8, values_only=True),
+                                  ERSTE_DATENZEILE):
+                r = tuple(r) + (None,) * (8 - len(r))
+                text, link = _hinweis_aus_zelle(r[7])
+                if not text.startswith("*"):
+                    continue
+                d = r[3].date() if isinstance(r[3], datetime) else r[3] if isinstance(r[3], date) else None
+                aus.append(PruefZeile(n, r[0], d, r[4], r[5], r[6], text, link, blatt))
         return aus
     finally:
         wb.close()
@@ -413,7 +431,8 @@ def _werte_gleich(p: PruefZeile, werte) -> bool:
     return all(norm(a) == norm(b) for a, b in zip(soll, werte))
 
 
-def _in_offenem_excel_speichern(ziel: Path, n: int, z: Zeile, fz, pruefen=lambda hinweis, werte=None: None) -> bool:
+def _in_offenem_excel_speichern(ziel: Path, n: int, z: Zeile, fz, pruefen=lambda hinweis, werte=None: None,
+                                blatt: str = SHEET_EINTRAG) -> bool:
     """Ist die Ziel-Datei in Excel geöffnet (Windows), dort direkt ändern und speichern. False = nicht offen."""
     try:
         import pythoncom
@@ -430,7 +449,10 @@ def _in_offenem_excel_speichern(ziel: Path, n: int, z: Zeile, fz, pruefen=lambda
         wb = next((w for w in xl.Workbooks if os.path.normcase(str(w.FullName)) == ziel_norm), None)
         if wb is None:
             return False
-        ws = wb.Worksheets(SHEET_EINTRAG)
+        if z.datum is not None and monat(z.datum) != blatt:
+            raise VorlagenFehler(f"Mit diesem Datum gehört der Beleg in den Reiter {monat(z.datum)}. Dafür bitte "
+                                 f"{Path(ziel).name} in Excel speichern und schließen, dann erneut speichern.")
+        ws = wb.Worksheets(blatt)
         d = ws.Range(f"D{n}").Value
         pruefen(str(ws.Range(f"H{n}").Value or ""), [ws.Range(f"A{n}").Value,
                                                     datetime(d.year, d.month, d.day) if hasattr(d, "year") else d,
@@ -502,28 +524,35 @@ def korrekturen_laden(ziel: Path) -> list[tuple]:
 
 
 def zeile_speichern(ziel: Path, n: int, z: Zeile, erwartet: PruefZeile | None = None, log=lambda m: None,
-                    original: PruefZeile | None = None) -> str:
+                    original: PruefZeile | None = None, blatt: str | None = None, umgezogen: dict | None = None) -> str:
     """Zeile n in der Ziel-Datei ersetzen und den Prüfhinweis (gelb) entfernen. erwartet: die geprüfte Zeile –
     steht dort inzwischen ein anderer Beleg (z. B. nach Sortieren), wird nichts geändert. original: die ursprünglich
     importierten Werte (beim erneuten Speichern nach „Zurück“), sonst erwartet.
+    blatt: Reiter der Zeile (sonst der von erwartet). Passt das Datum zu einem anderen Monat, zieht die Zeile in dessen
+    Reiter um; umgezogen erhält dann {(Blatt, Zeile) alt: neu} aller dabei verschobenen Zeilen.
     Gibt "excel" (im geöffneten Excel geändert) oder "datei" zurück."""
     from verarbeitung import _ziel_sperre, pruefe_ziel_frei
     ziel = Path(ziel)
+    blatt = blatt or (erwartet.blatt if erwartet is not None else SHEET_EINTRAG)
 
     def pruefen(hinweis, werte=None):
         # schon gespeicherte Zeile (H leer, z. B. nach „Zurück“): zusätzlich die gespeicherten Werte vergleichen
         if erwartet is not None and ((hinweis or "") != erwartet.hinweis or not erwartet.hinweis and (
                 werte is None or not _werte_gleich(erwartet, werte))):
-            raise VorlagenFehler(f"In Excel-Zeile {n} steht nicht mehr der geprüfte Beleg (Tabelle sortiert oder "
+            raise VorlagenFehler(f"In {ort_text((blatt, n))} steht nicht mehr der geprüfte Beleg (Tabelle sortiert oder "
                                  "geändert?). Bitte das Prüf-Fenster schließen und neu öffnen.")
     fz = ExcelVorlage(ziel).endziffer_bekannt(z.endziffer) if z.endziffer not in (None, "") else None
-    if _in_offenem_excel_speichern(ziel, n, z, fz, pruefen):
+    if _in_offenem_excel_speichern(ziel, n, z, fz, pruefen, blatt):
         art = "excel"
     else:
         with _ziel_sperre(ziel, log):
             pruefe_ziel_frei(ziel)
-            pruefen(next((p.hinweis for p in gelbe_zeilen(ziel) if p.zeile == n), None), _zeilen_werte(ziel, n))
-            ExcelVorlage(ziel).speichern(ziel, [], anhaengen=True, aktualisieren={n: z})  # erst unter der Sperre lesen
+            pruefen(next((p.hinweis for p in gelbe_zeilen(ziel) if (p.blatt, p.zeile) == (blatt, n)), None),
+                    _zeilen_werte(ziel, n, blatt))
+            excel = ExcelVorlage(ziel)  # erst unter der Sperre lesen
+            excel.speichern(ziel, [], anhaengen=True, aktualisieren={(blatt, n): z})
+            if umgezogen is not None:
+                umgezogen.update(excel.umgezogen)
         art = "datei"
     original = original or erwartet
     if original is not None and Zeile(original.endziffer, original.datum, original.liter, original.preis).key() \
@@ -732,10 +761,10 @@ class PruefFenster:
         original = self.originale.setdefault(self.pos, p)
         stand = self.stand.get(self.pos)
         datei = f"{self.ziel.name}, " if len(set(self.ziele)) > 1 else ""
-        self.titel.set(f"Beleg {self.pos + 1} von {len(self.zeilen)} – {datei}Excel-Zeile {p.zeile}"
+        self.titel.set(f"Beleg {self.pos + 1} von {len(self.zeilen)} – {datei}{p.ort()}"
                        + (f" ({stand})" if stand else ""))
         self.hinweis.configure(text=original.hinweis.removeprefix("* ") + (
-            f"\nBereits gespeichert – erneutes Speichern ändert dieselbe Excel-Zeile {p.zeile}."
+            f"\nBereits gespeichert – erneutes Speichern ändert dieselbe Zeile ({p.ort()})."
             if stand == "gespeichert" else ""))
         def zahl(v, stellen=2):
             return "" if v is None else v if isinstance(v, str) else f"{v:.{stellen}f}".replace(".", ",")
@@ -951,12 +980,19 @@ class PruefFenster:
         try:
             z = werte_lesen(f["endziffer"], f["datum"], f["liter"], f["preis"], f["km"])
             alt = self.zeilen[self.pos]
-            zeile_speichern(self.ziel, alt.zeile, z, erwartet=alt, original=self.originale.get(self.pos))
+            umgezogen: dict = {}
+            zeile_speichern(self.ziel, alt.zeile, z, erwartet=alt, original=self.originale.get(self.pos),
+                            umgezogen=umgezogen)
         except (ValueError, VorlagenFehler, OSError) as exc:
             return messagebox.showerror("Nicht gespeichert", str(exc), parent=self.win)
         # gespeicherter Stand (Spalte H ist jetzt leer): „Zurück“ zeigt ihn, erneutes Speichern ändert dieselbe Zeile
         fz = ExcelVorlage(self.ziel).endziffer_bekannt(z.endziffer) if z.endziffer not in (None, "") else None
-        self.zeilen[self.pos] = replace(alt, endziffer=fz.endziffer if fz else z.endziffer, datum=z.datum, liter=z.liter, preis=z.preis,
+        for i, p in enumerate(self.zeilen):  # Umzug in einen Monats-Reiter verschiebt auch nachrückende Zeilen
+            neu = umgezogen.get((p.blatt, p.zeile)) if self.ziele[i] == self.ziel else None
+            if neu:
+                self.zeilen[i] = replace(p, blatt=neu[0], zeile=neu[1])
+        self.zeilen[self.pos] = replace(self.zeilen[self.pos], endziffer=fz.endziffer if fz else z.endziffer,
+                                        datum=z.datum, liter=z.liter, preis=z.preis,
                                         kilometerstand=z.kilometerstand, hinweis="")
         self.stand[self.pos] = "gespeichert"
         if self.eintraege[self.pos] is not None:

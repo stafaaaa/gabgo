@@ -1,7 +1,21 @@
 # Tankbelege → Excel
 
 Lokale Windows-Desktop-App (Python/Tkinter), die gescannte Tankbelege aus `Belege/` liest und als neue
-Zeilen an `Tabelle6` im Blatt „Eintragungen“ einer Kopie der Excel-Vorlage anhängt.
+Zeilen in eine Kopie der Excel-Vorlage einträgt, je Monat in einen eigenen Reiter.
+
+## Monats-Reiter
+
+Jeder Beleg kommt in den Reiter seines Monats (`2026-01`, `2026-02`, …). Fehlt der Reiter, legt die App ihn als
+Kopie von „Eintragungen“ an (Kopfzeile, Spaltenbreiten, Formate, Formeln für Kfz/Fahrer, Spalte H mit gelber
+Markierung) mit eigener Tabelle `Tankbelege_2026_01`; die Reiter stehen nach Monat sortiert. Gibt es den Reiter
+schon, werden neue Belege unten angehängt. „Eintragungen“ enthält nur noch Belege ohne erkanntes Datum; sie stehen
+gelb in der offenen Prüf-Liste. Sobald ein Datum eingetragen ist (im Prüf-Fenster oder direkt in Excel), zieht die
+Zeile beim nächsten Speichern in den passenden Reiter um, ebenso eine Zeile, deren Datum auf einen anderen Monat
+geändert wurde. Beim ersten Import in eine ältere Datei ziehen so alle vorhandenen Zeilen mit Datum aus
+„Eintragungen“ in die Monats-Reiter. Vor jedem Eintrag prüft die App alle Reiter auf denselben Beleg (Datum, Betrag
+und Endziffer bzw. Menge); Duplikate werden nicht eingetragen, das Prüfprotokoll nennt Reiter und Zeile des
+vorhandenen Eintrags. Ist die Datei in Excel geöffnet, kann das Prüf-Fenster eine Zeile nicht in einen anderen
+Reiter verschieben und bittet darum, Excel zu schließen.
 
 ## Start
 

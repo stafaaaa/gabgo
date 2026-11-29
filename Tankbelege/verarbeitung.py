@@ -13,14 +13,15 @@ from pathlib import Path
 import belege_core as bc
 import ki_anbieter
 import pruef_assistent
-from excel_vorlage import SHEET_LISTE, WAESCHE, ExcelVorlage, VorlagenFehler, Zeile
+from excel_vorlage import SHEET_EINTRAG, SHEET_LISTE, WAESCHE, ExcelVorlage, VorlagenFehler, Zeile, monat
+from pruef_assistent import ort_text
 
 
 @dataclass
 class Ergebnis:
     ziel: Path
     pruefung: Path
-    zeilen: list[tuple[int, Zeile]] = field(default_factory=list)
+    zeilen: list[tuple[tuple[str, int], Zeile]] = field(default_factory=list)  # ((Reiter, Zeile), Zeile)
     hinweise: list[str] = field(default_factory=list)
     belege: int = 0
     duplikate: int = 0
@@ -28,7 +29,7 @@ class Ergebnis:
     angehaengt: bool = False
     seiten_je_datei: dict[Path, int] = field(default_factory=dict)
     neue_fahrzeuge: list = field(default_factory=list)
-    ergaenzt: list[tuple[int, Zeile]] = field(default_factory=list)
+    ergaenzt: list[tuple[tuple[str, int], Zeile]] = field(default_factory=list)
     verschoben: dict[Path, Path] = field(default_factory=dict)
 
     def zaehlung(self, pdf: bool) -> tuple[int, int]:
@@ -41,8 +42,12 @@ class Ergebnis:
         bild, bild_s = self.zaehlung(False)
         nummern = [n for n, _ in self.zeilen]
         anzahl = f"{len(nummern)} Zeile" if len(nummern) == 1 else f"{len(nummern)} Zeilen"
-        bereich = f" (Excel-Zeilen {nummern[0]}–{nummern[-1]})" if len(nummern) > 1 else \
-            (f" (Excel-Zeile {nummern[0]})" if nummern else "")
+        je_blatt: dict[str, list[int]] = {}
+        for b, n in nummern:
+            je_blatt.setdefault(b, []).append(n)
+        bereich = ", ".join(f"{b}: Zeile{'n' if len(ns) > 1 else ''} {min(ns)}{f'–{max(ns)}' if len(ns) > 1 else ''}"
+                            for b, ns in je_blatt.items())
+        bereich = f" ({bereich})" if bereich else ""
         def seiten(n):
             return f"{n} Seite" if n == 1 else f"{n} Seiten"
         zeilen = [f"PDF-Dateien verarbeitet:   {pdf} ({seiten(pdf_s)})"]
@@ -54,7 +59,7 @@ class Ergebnis:
             f"Duplikate übersprungen:    {self.duplikate}",
             f"Nicht übernommen:          {self.uebersprungen}",
             f"Mit Prüfhinweis (gelb):    {sum(1 for _, z in self.zeilen if z.pruefhinweis)} Zeilen",
-        ] + ([f"In Zeilen ohne Endziffer ergänzt: {', '.join(str(n) for n, _ in self.ergaenzt)}"]
+        ] + ([f"In Zeilen ohne Endziffer ergänzt: {'; '.join(ort_text(n) for n, _ in self.ergaenzt)}"]
              if self.ergaenzt else []) + ([f"Neue Fahrzeuge angelegt:   {', '.join(str(f.endziffer) for f in self.neue_fahrzeuge)}"]
              if self.neue_fahrzeuge else []) + ([f"Nach {pruef_assistent.FERTIG_ORDNER} verschoben: "
                                                  f"{len(self.verschoben)} Dateien"] if self.verschoben else [])
@@ -196,6 +201,7 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
     schluessel = excel.fahrzeuge.eintrag_schluessel
     gesehen = {schluessel(k) for k in excel.vorhandene}
     vorher = set(gesehen)  # nur Zeilen, die schon vor diesem Lauf in der Datei standen
+    fundort = {schluessel(k): r for r, k, _ in excel.eintrag_zeilen}
     # Einträge, deren Preis in Excel ergänzt wurde, sollen ohne erkannten Preis nicht erneut erscheinen.
     nachgetragen = {schluessel(k)[:3] for k in excel.vorhandene if k[3] is not None}
     eintraege = [schluessel(k) for k in excel.eintraege]
@@ -321,7 +327,11 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
                 continue
             if schluessel(z.key()) in gesehen:
                 ergebnis.duplikate += 1
-                hinweise.append(f"{seite.name}: Duplikat übersprungen ({_zeile_text(z)})")
+                wo = fundort.get(schluessel(z.key()))
+                wo = "in diesem Stapel" if not wo else f"in {ort_text(wo)}" if wo[0] != SHEET_EINTRAG or not z.datum \
+                    else f"im Reiter {monat(z.datum)} (zieht aus „{SHEET_EINTRAG}“ um)"
+                hinweise.append(f"{seite.name}: Duplikat übersprungen – gleiches Datum, gleicher Betrag und gleiche "
+                                f"Endziffer/Menge stehen schon {wo} ({_zeile_text(z)})")
                 continue
             gesehen.add(schluessel(z.key()))
             eintraege.append(schluessel(z.key()))
@@ -334,10 +344,10 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
                     ref = f" ({z.quelle.replace(' | ', ', ')})"
                     z = replace(z, pruefhinweis=z.pruefhinweis.replace(ref, f", {grund}{ref}") if z.pruefhinweis
                                 else f"* Bitte prüfen/vervollständigen: {grund}{ref}")
-                    hinweise.append(f"{seite.name}: Excel-Zeile {n}: {grund}.")
+                    hinweise.append(f"{seite.name}: {ort_text(n)}: {grund}.")
                 ergaenzen[n] = z
                 ergebnis.ergaenzt.append((n, z))
-                hinweise.append(f"{seite.name}: Excel-Zeile {n} ohne Endziffer ist derselbe Beleg – "
+                hinweise.append(f"{seite.name}: {ort_text(n)} ohne Endziffer ist derselbe Beleg – "
                                 f"Endziffer {z.endziffer} dort ergänzt statt doppelt eingetragen.")
                 continue
             if i is not None:
@@ -379,6 +389,10 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
     nummern = excel.speichern(ziel, neue, anhaengen=anhaengen, neue_fahrzeuge=ergebnis.neue_fahrzeuge,
                               ergaenzen=ergaenzen)
     ergebnis.zeilen = list(zip(nummern, neue))
+    migriert = sum(1 for (a, _), (b, _) in excel.umgezogen.items() if a == SHEET_EINTRAG and b != SHEET_EINTRAG)
+    if migriert:
+        hinweise.append(f"{migriert} vorhandene Zeile{'n' if migriert > 1 else ''} mit Datum aus „{SHEET_EINTRAG}“ "
+                        f"in die Monats-Reiter verschoben.")
     ergebnis.verschoben = verarbeitete_verschieben(belege_ordner, ergebnis.seiten_je_datei, nicht_gelesen, hinweise)
     try:  # gelbe Zeilen für „Gelbe Belege korrigieren“ merken, auch über spätere Stapel und Ziel-Dateien hinweg
         import offene_liste
@@ -624,9 +638,9 @@ def _schreibe_pruefung(e: Ergebnis, vorlage: Path, ordner: Path, ki: ki_anbieter
         "Zusammenfassung:",
         *[f"  {z}" for z in e.zusammenfassung()],
         "",
-        "Neue Zeilen (Excel-Zeile | Endziffer | Datum | Liter | Preis | Kilometerstand | Quelle):",
+        "Neue Zeilen (Reiter, Zeile | Endziffer | Datum | Liter | Preis | Kilometerstand | Quelle):",
     ]
-    lines += [f"  {n:>4} | {_zeile_text(z)} | {z.quelle}" + (f" | {z.pruefhinweis}" if z.pruefhinweis else "")
+    lines += [f"  {ort_text(n)} | {_zeile_text(z)} | {z.quelle}" + (f" | {z.pruefhinweis}" if z.pruefhinweis else "")
               for n, z in e.zeilen] or ["  (keine)"]
     lines += ["", "Hinweise und Fehler:"]
     lines += [f"  - {h}" for h in e.hinweise] or ["  (keine)"]

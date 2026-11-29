@@ -42,16 +42,17 @@ class OffenerBeleg:
     marken: list = field(default_factory=list)
     id: str = field(default_factory=lambda: uuid.uuid4().hex)
     angelegt: str = field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
+    blatt: str = pa.SHEET_EINTRAG
 
     @classmethod
     def aus_zeile(cls, ziel: Path, p: pa.PruefZeile, pdf: str = "", seite: int = 0, marken=()) -> "OffenerBeleg":
         return cls(str(Path(ziel).resolve()), p.zeile, p.hinweis, p.endziffer,
                    p.datum.isoformat() if p.datum else None, p.liter, p.preis, p.kilometerstand,
-                   p.vorschau, pdf, seite, list(marken))
+                   p.vorschau, pdf, seite, list(marken), blatt=p.blatt)
 
     def pruefzeile(self) -> pa.PruefZeile:
         return pa.PruefZeile(self.zeile, self.endziffer, date.fromisoformat(self.datum) if self.datum else None,
-                             self.liter, self.preis, self.km, self.hinweis, self.vorschau)
+                             self.liter, self.preis, self.km, self.hinweis, self.vorschau, self.blatt)
 
     def schluessel(self) -> tuple:
         return _schluessel(self.pruefzeile())
@@ -153,7 +154,7 @@ def _zuordnen(eintraege: list[OffenerBeleg], zeilen: list[pa.PruefZeile]) -> dic
             if e.id in treffer:
                 continue
             k = e.schluessel()
-            p = next((p for p in frei if _schluessel(p) == k and (not genau or p.zeile == e.zeile)), None)
+            p = next((p for p in frei if _schluessel(p) == k and (not genau or (p.blatt, p.zeile) == (e.blatt, e.zeile))), None)
             if p is not None:
                 treffer[e.id] = p
                 frei.remove(p)
@@ -188,14 +189,14 @@ def aufnehmen(ziel: Path, belege_ordner: Path | None = None, pdfs: dict | None =
                 behalten.append(e)
             elif e.id in treffer:
                 t = treffer[e.id]  # Werte außerhalb des Abgleichs (km) können in Excel geändert worden sein
-                e.zeile, e.km, e.vorschau = t.zeile, t.kilometerstand, t.vorschau or e.vorschau
+                e.blatt, e.zeile, e.km, e.vorschau = t.blatt, t.zeile, t.kilometerstand, t.vorschau or e.vorschau
                 e.endziffer, e.liter, e.preis = t.endziffer, t.liter, t.preis
                 if not e.pdf:
                     e.pdf, e.seite = _pdf_suchen(treffer[e.id], belege_ordner, pdfs)
                 behalten.append(e)
-        vergeben = {p.zeile for p in treffer.values()}
+        vergeben = {(p.blatt, p.zeile) for p in treffer.values()}
         for p in zeilen if neue else ():
-            if p.zeile in vergeben:
+            if (p.blatt, p.zeile) in vergeben:
                 continue
             behalten.append(OffenerBeleg.aus_zeile(ziel, p, *_pdf_suchen(p, belege_ordner, pdfs),
                                                    pa.markierungen(p, ziel, None)))

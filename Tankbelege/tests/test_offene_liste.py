@@ -62,7 +62,7 @@ def test_korrigierte_zeilen_fallen_weg_andere_bleiben(tmp_path):
     z1, z2 = tmp_path / "eins.xlsx", tmp_path / "zwei.xlsx"
     _stapel(tmp_path, "s1", OHNE_KZ, z1)
     _stapel(tmp_path, "s2", B_TEXT, z2)
-    pa.zeile_speichern(z1, 3, pa.werte_lesen("545E", "20.01.2026", "40", "71,96", "11836"))  # z. B. in Excel
+    pa.zeile_speichern(z1, 3, pa.werte_lesen("545E", "20.01.2026", "40", "71,96", "11836"), blatt="2026-01")  # z. B. in Excel
     z2_kopie = tmp_path / "weg" / "zwei.xlsx"
     z2_kopie.parent.mkdir()
     shutil.move(z2, z2_kopie)  # Datei nicht erreichbar: Eintrag bleibt
@@ -105,20 +105,20 @@ def test_gemeinsames_pruef_fenster(tmp_path):
     try:
         f = pa.PruefFenster(root, eintraege=ol.laden())
         root.update()
-        assert f.titel.get() == "Beleg 1 von 3 – eins.xlsx, Excel-Zeile 3" and f.bild is not None
+        assert f.titel.get() == "Beleg 1 von 3 – eins.xlsx, Reiter 2026-01, Zeile 3" and f.bild is not None
         assert f.marken  # Markierungen aus der Liste, obwohl die JSON neben dem Bild fehlt
         f._ueberspringen()
-        assert f.titel.get() == "Beleg 2 von 3 – zwei.xlsx, Excel-Zeile 3" and f.bild is not None
+        assert f.titel.get() == "Beleg 2 von 3 – zwei.xlsx, Reiter 2026-01, Zeile 3" and f.bild is not None
         f.felder["km"].set("5000")
         f._speichern()
-        assert f.titel.get() == "Beleg 3 von 3 – eins.xlsx, Excel-Zeile 4"
+        assert f.titel.get() == "Beleg 3 von 3 – eins.xlsx, Reiter 2026-01, Zeile 4"
         f._ueberspringen()
         assert f.titel.get() == "Keine weiteren gelben Belege – 2 übersprungen, noch offen."
     finally:
         root.destroy()
     assert pa.gelbe_zeilen(z2) == []
     assert [(Path(x.ziel).name, x.zeile) for x in ol.abgleichen()] == [("eins.xlsx", 3), ("eins.xlsx", 4)]
-    pa.zeile_speichern(z1, 4, pa.werte_lesen("1800", "22.01.2026", "30", "52,50", "5000"))
+    pa.zeile_speichern(z1, 4, pa.werte_lesen("1800", "22.01.2026", "30", "52,50", "5000"), blatt="2026-01")
     ol.aufnehmen(z1, neue=False)
     assert [(Path(x.ziel).name, x.zeile) for x in ol.laden()] == [("eins.xlsx", 3)]
     ol.leeren()
@@ -145,7 +145,7 @@ def test_abgleich_mit_excel_werten(tmp_path):
         pass
     import openpyxl
     wb = openpyxl.load_workbook(z1)
-    wb["Eintragungen"]["G3"] = 12000  # km in Excel korrigiert, Prüfhinweis noch stehen gelassen
+    wb["2026-01"]["G3"] = 12000  # km in Excel korrigiert, Prüfhinweis noch stehen gelassen
     wb.save(z1)
     (e,) = ol.abgleichen()
     assert e.km == 12000 and e.pruefzeile().kilometerstand == 12000

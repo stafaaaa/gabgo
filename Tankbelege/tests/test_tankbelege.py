@@ -70,13 +70,14 @@ def test_speichern_laesst_vorlage_unveraendert(vorlage, tmp_path):
     zeilen = [Zeile("545E", date(2026, 1, 20), 56.37, 101.41, 11836),
               Zeile("545E", date(2026, 1, 20), "Wäsche", 11.49, None),
               Zeile(170, date(2026, 1, 21), 30.5, 52.1, 9000)]
-    assert vorlage.speichern(ziel, zeilen) == [3, 4, 5]
+    assert vorlage.speichern(ziel, zeilen) == [("2026-01", 3), ("2026-01", 4), ("2026-01", 5)]
     assert VORLAGE.read_bytes() == original
 
     wb = openpyxl.load_workbook(ziel)
-    assert wb.sheetnames == ["Liste KfZ_Fahrer", "Eintragungen"]
-    ws = wb["Eintragungen"]
-    assert ws.tables["Tabelle6"].ref == "A1:H5"
+    assert wb.sheetnames == ["Liste KfZ_Fahrer", "Eintragungen", "2026-01"]
+    assert wb["Eintragungen"].tables["Tabelle6"].ref == "A1:H2"
+    ws = wb["2026-01"]
+    assert ws.tables["Tankbelege_2026_01"].ref == "A1:H5"
     assert ws.max_column == 8
     row2 = [c.value for c in ws[2]]
     assert row2[0] == 0 and row2[3:] == [None] * 5
@@ -86,10 +87,12 @@ def test_speichern_laesst_vorlage_unveraendert(vorlage, tmp_path):
     assert ws.cell(5, 1).value == 170 and ws.cell(3, 4).value.date() == date(2026, 1, 20)
 
     with zipfile.ZipFile(VORLAGE) as a, zipfile.ZipFile(ziel) as b:
-        assert a.namelist() == b.namelist()
-        changed = {n for n in a.namelist() if a.read(n) != b.read(n)}
-    assert changed <= {"xl/worksheets/sheet2.xml", "xl/tables/table1.xml", "xl/sharedStrings.xml",
-                       "xl/calcChain.xml", "xl/styles.xml", "xl/workbook.xml"}
+        neu = set(b.namelist()) - set(a.namelist())
+        assert set(a.namelist()) - set(b.namelist()) == {"xl/calcChain.xml"}  # Excel baut sie neu auf
+        changed = {n for n in a.namelist() if n in b.namelist() and a.read(n) != b.read(n)}
+    assert neu == {"xl/worksheets/sheet3.xml", "xl/tables/table2.xml", "xl/worksheets/_rels/sheet3.xml.rels"}
+    assert changed <= {"xl/worksheets/sheet2.xml", "xl/tables/table1.xml", "xl/sharedStrings.xml", "xl/styles.xml",
+                       "xl/workbook.xml", "xl/_rels/workbook.xml.rels", "[Content_Types].xml"}
 
 
 def test_vorlage_nicht_ueberschreiben(vorlage):
@@ -109,12 +112,12 @@ def test_textlayer_pdf_und_duplikate(tmp_path):
     ziel = tmp_path / "Tanken_test.xlsx"
     erg = verarbeiten(VORLAGE, belege, ziel)
     assert [(n, z.liter, z.preis, z.kilometerstand) for n, z in erg.zeilen] == \
-        [(3, 56.37, 112.9, 11836)]
+        [(("2026-01", 3), 56.37, 112.9, 11836)]
     assert erg.duplikate == 1
     protokoll = (tmp_path / "Tanken_test_pruefung.txt").read_text(encoding="utf-8-sig")
     assert "PDF-Dateien verarbeitet:   2 (2 Seiten)" in protokoll
     assert "Seiten insgesamt:          2" in protokoll
-    assert "Neu in Ziel-Excel:         1 Zeile (Excel-Zeile 3)" in protokoll
+    assert "Neu in Ziel-Excel:         1 Zeile (2026-01: Zeile 3)" in protokoll
     assert "| a.pdf | Seite 1" in protokoll
 
     erg2 = verarbeiten(ziel, belege, tmp_path / "zweiter_lauf.xlsx")
@@ -187,10 +190,11 @@ def test_notiz_unterhalb_der_tabelle_bleibt(tmp_path):
             zout.writestr(info, data)
     ziel = tmp_path / "out.xlsx"
     ExcelVorlage(src).speichern(ziel, [Zeile("545E", date(2026, 1, 20), 56.37, 101.41, 11836)])
-    ws = openpyxl.load_workbook(ziel)["Eintragungen"]
-    assert (ws["A3"].value, ws["J3"].value, ws["J10"].value) == ("545E", "Notiz A", "Notiz B")
-    assert ws.tables["Tabelle6"].ref == "A1:H3"
-    assert not ws.row_dimensions[3].hidden
+    wb = openpyxl.load_workbook(ziel)
+    ws = wb["Eintragungen"]  # Notizen bleiben, wo sie waren; der Beleg kommt in den Monats-Reiter
+    assert (ws["A3"].value, ws["J3"].value, ws["J10"].value) == (None, "Notiz A", "Notiz B")
+    assert ws.tables["Tabelle6"].ref == "A1:H2"
+    assert wb["2026-01"]["A3"].value == "545E" and wb["2026-01"].tables["Tankbelege_2026_01"].ref == "A1:H3"
 
 
 def test_zapfsaeule_hinter_kennzeichen(vorlage):
@@ -248,16 +252,16 @@ def test_bestehendes_ziel_wird_fortgeschrieben(tmp_path):
     ziel = tmp_path / "Tanken.xlsx"
     original = VORLAGE.read_bytes()
     erg = verarbeiten(VORLAGE, belege, ziel)
-    assert [n for n, _ in erg.zeilen] == [3] and not erg.angehaengt
+    assert [n for n, _ in erg.zeilen] == [("2026-01", 3)] and not erg.angehaengt
 
     beleg("b.pdf", BELEG_TEXT.replace("20/01/2026", "22/01/2026"))
     erg2 = verarbeiten(VORLAGE, belege, ziel)
     assert erg2.angehaengt and erg2.duplikate == 1
-    assert [(n, z.datum) for n, z in erg2.zeilen] == [(4, date(2026, 1, 22))]
+    assert [(n, z.datum) for n, z in erg2.zeilen] == [(("2026-01", 4), date(2026, 1, 22))]
     assert VORLAGE.read_bytes() == original
 
-    ws = openpyxl.load_workbook(ziel)["Eintragungen"]
-    assert ws.tables["Tabelle6"].ref == "A1:H4"
+    ws = openpyxl.load_workbook(ziel)["2026-01"]
+    assert ws.tables["Tankbelege_2026_01"].ref == "A1:H4"
     assert [ws.cell(r, 4).value.date() for r in range(3, 5)] == [date(2026, 1, 20), date(2026, 1, 22)]
     assert ws.cell(4, 2).value == ws.cell(2, 2).value
     protokoll = (tmp_path / "Tanken_pruefung.txt").read_text(encoding="utf-8-sig")
@@ -313,7 +317,8 @@ def test_nachgetragener_preis_kein_neues_duplikat(tmp_path, monkeypatch):
     kraftstoff = [(n, z) for n, z in erg.zeilen if z.liter != "Wäsche"]
     assert kraftstoff and kraftstoff[0][1].preis is None
     wb = openpyxl.load_workbook(ziel)
-    wb["Eintragungen"].cell(kraftstoff[0][0], 6).value = 101.41
+    (blatt, n), _ = kraftstoff[0]
+    wb[blatt].cell(n, 6).value = 101.41
     wb.save(ziel)
     erg2 = verarbeiten(VORLAGE, belege, ziel)
     assert erg2.zeilen == []

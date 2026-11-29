@@ -10,7 +10,7 @@ import re
 import shutil
 import zipfile
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from xml.etree import ElementTree as ET
 from xml.sax.saxutils import escape
@@ -37,6 +37,10 @@ NACH_BEDINGT = ("dataValidations", "hyperlinks", "printOptions", "pageMargins", 
 NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
       "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
       "pr": "http://schemas.openxmlformats.org/package/2006/relationships"}
+MONAT_RE = re.compile(r"\d{4}-\d{2}")
+REL_TYP = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+CT_SHEET = "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"
+CT_TABLE = "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"
 ROW_RE = re.compile(r'<row r="(\d+)"[^>]*?(?:/>|>.*?</row>)', re.S)
 CELL_RE = re.compile(r'<c r="([A-Z]+)(\d+)"([^>]*?)(?:/>|>(.*?)</c>)', re.S)
 
@@ -88,6 +92,68 @@ class Zeile:
         return ("" if self.endziffer is None else str(self.endziffer).upper(), self.datum, liter, preis)
 
 
+@dataclass
+class Blatt:
+    name: str
+    sheet_part: str
+    table_part: str
+    sheet_id: str
+    tabelle: str
+
+
+@dataclass
+class _Umzug:
+    """Vorhandene Zeile, die in einen anderen Reiter umzieht (Formeln bekommen dessen Tabellennamen)."""
+    xml: str
+    alt_tab: str
+    neu_tab: str
+
+    def zeile(self, n: int) -> str:
+        return re.sub(rf"(?<![\w.]){re.escape(self.alt_tab)}\[", f"{self.neu_tab}[", _nummer(self.xml, n))
+
+
+def monat(d: date) -> str:
+    return f"{d.year:04d}-{d.month:02d}"
+
+
+def _zeilen_datum(row_xml: str) -> date | None:
+    """Datum in Spalte D (Excel-Seriennummer); Text oder leer: None."""
+    m = next((m for m in CELL_RE.finditer(row_xml) if m.group(1) == "D"), None)
+    if m is None or re.search(r'\st="(?!n")', m.group(3)):
+        return None
+    v = re.search(r"<v>([\d.]+)</v>", m.group(4) or "")
+    try:
+        return date(1899, 12, 30) + timedelta(days=int(float(v.group(1)))) if v else None
+    except (ValueError, OverflowError):
+        return None
+
+
+def _zeilen_entfernen(sheet: str, raus: list) -> tuple[str, dict[int, int]]:
+    """Zeilen entfernen und die folgenden Datenzeilen lückenlos nachrücken lassen. Ergebnis: (XML, {alt: neu})."""
+    weg = {m.start() for m in raus}
+    neu_nr, versatz = {}, 0
+    teile, pos = [], 0
+    for m in ROW_RE.finditer(sheet):
+        n = int(m.group(1))
+        teile.append(sheet[pos:m.start()])
+        pos = m.end()
+        if m.start() in weg:
+            versatz += 1
+            continue
+        if n >= ERSTE_DATENZEILE and versatz:
+            neu_nr[n] = n - versatz
+            teile.append(_nummer(m.group(0), n - versatz))
+        else:
+            teile.append(m.group(0))
+    teile.append(sheet[pos:])
+    return "".join(teile), neu_nr
+
+
+def _nummer(row_xml: str, n: int) -> str:
+    x = re.sub(r'^<row r="\d+"', f'<row r="{n}"', row_xml)
+    return re.sub(r'(<c r="[A-Z]+)\d+"', rf'\g<1>{n}"', x)
+
+
 def _excel_serial(d: date) -> int:
     return (d - date(1899, 12, 30)).days
 
@@ -108,42 +174,58 @@ class ExcelVorlage:
         self._read_values()
 
     # ---------------------------------------------------------- Struktur
-    def _rels(self, part: str) -> dict[str, str]:
+    def _rels(self, part: str, parts: dict | None = None) -> dict[str, str]:
+        parts = self.parts if parts is None else parts
         rels_name = posixpath.join(posixpath.dirname(part), "_rels", posixpath.basename(part) + ".rels")
-        if rels_name not in self.parts:
+        if rels_name not in parts:
             return {}
-        root = ET.fromstring(self.parts[rels_name])
+        root = ET.fromstring(parts[rels_name])
         base = posixpath.dirname(part)
         def ziel(t: str) -> str:  # absolute Ziele ("/xl/...") z. B. nach Speichern mit openpyxl
             return t.lstrip("/") if t.startswith("/") else posixpath.normpath(posixpath.join(base, t))
         return {r.get("Id"): ziel(r.get("Target")) for r in root.findall("pr:Relationship", NS)}
 
+    def _tabelle(self, sheet_part: str, name: str) -> tuple[str, str] | None:
+        """(Tabellen-Teil, Tabellenname) der Belegtabelle eines Blatts (Eintragungen: Tabelle6, Monat: Spalten A–G/H)."""
+        for target in self._rels(sheet_part).values():
+            if "/tables/" not in target or target not in self.parts:
+                continue
+            t = ET.fromstring(self.parts[target])
+            tname = t.get("displayName") or t.get("name")
+            cols = [c.get("name") for c in t.find("m:tableColumns", NS)]
+            if name == SHEET_EINTRAG and TABELLE not in (t.get("name"), t.get("displayName")):
+                continue
+            if cols not in (SPALTEN, SPALTEN + [PRUEF_TITEL]):
+                if name == SHEET_EINTRAG:
+                    raise VorlagenFehler(f"Spalten von {TABELLE} weichen ab: {cols}")
+                continue
+            if int(t.get("totalsRowCount", "0") or 0) > 0:
+                raise VorlagenFehler(f"{tname} hat eine Ergebniszeile – bitte in Excel ausschalten "
+                                     "(Tabellenentwurf → Ergebniszeile), dann erneut starten.")
+            return target, tname
+        return None
+
     def _locate(self):
         wb = ET.fromstring(self.parts["xl/workbook.xml"])
         rels = self._rels("xl/workbook.xml")
-        sheets = [(s.get("name"), rels[s.get(f"{{{NS['r']}}}id")]) for s in wb.find("m:sheets", NS)]
-        names = [n for n, _ in sheets]
+        sheets = [(s.get("name"), rels[s.get(f"{{{NS['r']}}}id")], s.get("sheetId")) for s in wb.find("m:sheets", NS)]
+        self.blattnamen = [n for n, _, _ in sheets]
         for needed in (SHEET_LISTE, SHEET_EINTRAG):
-            if needed not in names:
+            if needed not in self.blattnamen:
                 raise VorlagenFehler(f"Blatt '{needed}' fehlt in der Vorlage.")
-        self.sheet_index = names.index(SHEET_EINTRAG) + 1
-        self.sheet_part = dict(sheets)[SHEET_EINTRAG]
-        self.liste_part = dict(sheets)[SHEET_LISTE]
-        self.table_part = None
-        for target in self._rels(self.sheet_part).values():
-            if "/tables/" in target:
-                t = ET.fromstring(self.parts[target])
-                if t.get("name") == TABELLE or t.get("displayName") == TABELLE:
-                    self.table_part = target
-                    cols = [c.get("name") for c in t.find("m:tableColumns", NS)]
-                    if cols not in (SPALTEN, SPALTEN + [PRUEF_TITEL]):
-                        raise VorlagenFehler(f"Spalten von {TABELLE} weichen ab: {cols}")
-                    self.table_ref = t.get("ref")
-                    if int(t.get("totalsRowCount", "0") or 0) > 0:
-                        raise VorlagenFehler(f"{TABELLE} hat eine Ergebniszeile – bitte in Excel ausschalten "
-                                             "(Tabellenentwurf → Ergebniszeile), dann erneut starten.")
-        if not self.table_part:
-            raise VorlagenFehler(f"Tabelle '{TABELLE}' nicht im Blatt '{SHEET_EINTRAG}' gefunden.")
+        self.liste_part = next(p for n, p, _ in sheets if n == SHEET_LISTE)
+        self.blaetter: dict[str, Blatt] = {}
+        for name, part, sid in sheets:
+            if name != SHEET_EINTRAG and not MONAT_RE.fullmatch(name):
+                continue
+            t = self._tabelle(part, name)
+            if t is None:
+                if name == SHEET_EINTRAG:
+                    raise VorlagenFehler(f"Tabelle '{TABELLE}' nicht im Blatt '{SHEET_EINTRAG}' gefunden.")
+                continue  # eigenes Blatt mit Monatsnamen, aber ohne Belegtabelle: nicht anfassen
+            self.blaetter[name] = Blatt(name, part, t[0], sid, t[1])
+        e = self.blaetter[SHEET_EINTRAG]
+        self.sheet_part, self.table_part = e.sheet_part, e.table_part
         wb_rels = rels.values()
         self.shared_part = next((p for p in wb_rels if p.endswith("sharedStrings.xml")), None)
         self.styles_part = next((p for p in wb_rels if p.endswith("styles.xml")), None)
@@ -158,25 +240,26 @@ class ExcelVorlage:
         ])
         self.vorhandene: set = set()  # vollständige Einträge (Endziffer und Datum)
         self.eintraege: list[tuple] = []  # alle Einträge, auch unvollständige
-        self.eintrag_zeilen: list[tuple] = []  # (Excel-Zeile, Schlüssel, Kilometerstand)
-        rows = wb[SHEET_EINTRAG].iter_rows(min_row=ERSTE_DATENZEILE, max_col=7, values_only=True)
-        for n, r in enumerate(rows, ERSTE_DATENZEILE):
-            if not r:
-                continue
-            r = tuple(r) + (None,) * (7 - len(r))
-            d = r[3].date() if isinstance(r[3], datetime) else r[3]
-            if not isinstance(d, date):
-                d = None
-            if all(v in (None, "") for v in (r[0], d, r[4], r[5], r[6])):
-                continue
-            liter = r[4] if r[4] is None or isinstance(r[4], str) else float(r[4])
-            preis = None if r[5] in (None, "") else float(r[5])
-            key = Zeile(None if r[0] in (None, "") else r[0], d, liter, preis).key()
-            self.eintraege.append(key)
-            km = r[6] if isinstance(r[6], (int, float)) and not isinstance(r[6], bool) else None
-            self.eintrag_zeilen.append((n, key, km))
-            if r[0] not in (None, "") and d is not None:
-                self.vorhandene.add(key)
+        self.eintrag_zeilen: list[tuple] = []  # ((Blatt, Excel-Zeile), Schlüssel, Kilometerstand)
+        for blatt in self.blaetter:
+            rows = wb[blatt].iter_rows(min_row=ERSTE_DATENZEILE, max_col=7, values_only=True)
+            for n, r in enumerate(rows, ERSTE_DATENZEILE):
+                if not r:
+                    continue
+                r = tuple(r) + (None,) * (7 - len(r))
+                d = r[3].date() if isinstance(r[3], datetime) else r[3]
+                if not isinstance(d, date):
+                    d = None
+                if all(v in (None, "") for v in (r[0], d, r[4], r[5], r[6])):
+                    continue
+                liter = r[4] if r[4] is None or isinstance(r[4], str) else float(r[4])
+                preis = None if r[5] in (None, "") else float(r[5])
+                key = Zeile(None if r[0] in (None, "") else r[0], d, liter, preis).key()
+                self.eintraege.append(key)
+                km = r[6] if isinstance(r[6], (int, float)) and not isinstance(r[6], bool) else None
+                self.eintrag_zeilen.append(((blatt, n), key, km))
+                if r[0] not in (None, "") and d is not None:
+                    self.vorhandene.add(key)
         wb.close()
 
     def endziffer_bekannt(self, value) -> Fahrzeug | None:
@@ -185,33 +268,140 @@ class ExcelVorlage:
     # ---------------------------------------------------------- Schreiben
     def speichern(self, ziel: Path, zeilen: list[Zeile], anhaengen: bool = False,
                   neue_fahrzeuge: list[Fahrzeug] = (), ergaenzen: dict | None = None,
-                  aktualisieren: dict | None = None) -> list[int]:
-        """anhaengen=True: self.path ist eine bereits erzeugte Ausgabe und wird fortgeschrieben.
+                  aktualisieren: dict | None = None) -> list[tuple[str, int]]:
+        """Neue Zeilen kommen in den Monats-Reiter ihres Datums ("2026-01", fehlt er, wird er angelegt), Zeilen ohne
+        Datum nach "Eintragungen". Datierte Zeilen aus "Eintragungen" (und Zeilen, deren Datum nicht mehr zum Reiter
+        passt) ziehen dabei in den passenden Monats-Reiter um; self.umgezogen: {(Blatt, Zeile) alt: neu}.
+        anhaengen=True: self.path ist eine bereits erzeugte Ausgabe und wird fortgeschrieben.
         neue_fahrzeuge werden am Ende von "Liste KfZ_Fahrer" ergänzt.
-        ergaenzen: {Excel-Zeile: Zeile} – vorhandene Einträge ohne Endziffer um Endziffer, km und Prüfhinweis ergänzen.
-        aktualisieren: {Excel-Zeile: Zeile} – A, D–H einer vorhandenen Zeile ersetzen (Prüf-Assistent)."""
+        ergaenzen: {(Blatt, Zeile): Zeile} – vorhandene Einträge ohne Endziffer um Endziffer, km und Prüfhinweis ergänzen.
+        aktualisieren: {(Blatt, Zeile): Zeile} – A, D–H einer vorhandenen Zeile ersetzen (Prüf-Assistent).
+        Eine bloße Zeilennummer meint "Eintragungen". Ergebnis: (Blatt, Zeile) je neuer Zeile."""
         ziel = Path(ziel)
         if ziel.suffix.lower() != ".xlsx":
             raise VorlagenFehler("Ziel muss eine .xlsx-Datei sein.")
         if ziel.resolve() == self.path.resolve() and not anhaengen:
             raise VorlagenFehler("Die Originalvorlage darf nicht überschrieben werden.")
         parts = dict(self.parts)
+        neue_parts: list[str] = []
+        blaetter = dict(self.blaetter)
         strings = _SharedStrings(parts.get(self.shared_part)) if self.shared_part else None
         liste_ende = self._liste_erweitern(parts, list(neue_fahrzeuge), strings) if neue_fahrzeuge else 0
-        sheet = parts[self.sheet_part].decode("utf-8")
+        sheets = {name: parts[b.sheet_part].decode("utf-8") for name, b in blaetter.items()}
+        geaendert = {SHEET_EINTRAG}
 
         date_style = self._date_style(parts)
-        aenderungen = [(n, z, False) for n, z in (ergaenzen or {}).items()]
-        aenderungen += [(n, z, True) for n, z in (aktualisieren or {}).items()]
-        for n, z, voll in sorted(aenderungen, key=lambda a: a[0], reverse=True):
-            m = next((m for m in ROW_RE.finditer(sheet) if int(m.group(1)) == n), None)
+        def ref(r):
+            return (SHEET_EINTRAG, r) if isinstance(r, int) else tuple(r)
+        aenderungen = [(ref(r), z, False) for r, z in (ergaenzen or {}).items()]
+        aenderungen += [(ref(r), z, True) for r, z in (aktualisieren or {}).items()]
+        for (blatt, n), z, voll in sorted(aenderungen, key=lambda a: a[0], reverse=True):
+            sheet = sheets.get(blatt)
+            m = next((m for m in ROW_RE.finditer(sheet or "") if int(m.group(1)) == n), None)
             if m is None:
-                raise VorlagenFehler(f"Zeile {n} gibt es in 'Eintragungen' nicht.")
-            sheet = (sheet[:m.start()] + self._zeile_ergaenzen(m.group(0), n, z, strings, date_style, voll)
-                     + sheet[m.end():])
+                raise VorlagenFehler(f"Zeile {n} gibt es in '{blatt}' nicht.")
+            sheets[blatt] = (sheet[:m.start()] + self._zeile_ergaenzen(m.group(0), n, z, strings, date_style, voll)
+                             + sheet[m.end():])
+            geaendert.add(blatt)
+
+        # Umzug: datierte Zeilen aus "Eintragungen", Zeilen mit fremdem Monat aus Monats-Reitern
+        self.umgezogen: dict[tuple, tuple] = {}
+        umzug: dict[str, list] = {}  # Ziel-Reiter -> [(alte Ref, Zeilen-XML, Datum)]
+        for blatt in list(sheets):
+            sheet, raus, rest = sheets[blatt], [], []
+            for m in ROW_RE.finditer(sheet):
+                n = int(m.group(1))
+                d = _zeilen_datum(m.group(0)) if n >= ERSTE_DATENZEILE else None
+                (raus if d is not None and monat(d) != blatt else rest).append((n, m, d))
+            if not raus:
+                continue
+            for n, m, d in raus:
+                umzug.setdefault(monat(d), []).append(((blatt, n), m.group(0), d))
+            sheet, neu_nr = _zeilen_entfernen(sheet, [m for _, m, _ in raus])
+            self.umgezogen.update({(blatt, a): (blatt, b) for a, b in neu_nr.items() if a != b})
+            sheets[blatt] = sheet
+            geaendert.add(blatt)
+
+        ziele: dict[str, list] = {}
+        for i, z in enumerate(zeilen):
+            ziele.setdefault(monat(z.datum) if z.datum else SHEET_EINTRAG, []).append((i, z))
+        for name in umzug:
+            ziele.setdefault(name, [])
+        ergebnis: list = [None] * len(zeilen)
+        letzte: dict[str, int] = {}
+        entfernt: dict[str, list] = {}
+        nummern: dict[str, list] = {}
+        for name in sorted(ziele, key=lambda n: (n != SHEET_EINTRAG, n)):
+            if name not in blaetter:
+                blaetter[name] = self._monat_anlegen(parts, sheets, blaetter, name, neue_parts)
+            b = blaetter[name]
+            alt = sorted(umzug.get(name, []), key=lambda u: u[2])
+            eintraege = [_Umzug(x, blaetter[r[0]].tabelle, b.tabelle) for r, x, _ in alt] + [z for _, z in ziele[name]]
+            sheets[name], nums, entfernt[name], letzte[name] = self._anhaengen(sheets[name], eintraege, strings, date_style)
+            nummern[name] = nums
+            for (r, _, _), n in zip(alt, nums):
+                self.umgezogen[r] = (name, n)
+            for (i, _), n in zip(ziele[name], nums[len(alt):]):
+                ergebnis[i] = (name, n)
+            geaendert.add(name)
+        for name in geaendert - set(letzte):
+            sheets[name], _, entfernt[name], letzte[name] = self._anhaengen(sheets[name], [], strings, date_style)
+
+        for name, b in blaetter.items():
+            sheet = sheets[name]
+            table = parts[b.table_part].decode("utf-8")
+            if name in geaendert:
+                sheet = self._pruefspalte(sheet, parts, strings)
+                sheet = re.sub(r'(<dimension ref=")[^"]*(")',
+                               lambda m: m.group(1) + _dimension(m.group(0), letzte[name], "H") + m.group(2), sheet, 1)
+                table = _pruefspalte_in_tabelle(table)
+                new_ref = f"A1:H{letzte[name]}"
+                table = re.sub(r'(<table\b[^>]*?\sref=")[^"]*(")', rf"\g<1>{new_ref}\g<2>", table, 1)
+                table = re.sub(r'(<autoFilter\b[^>]*?\sref=")[^"]*(")', rf"\g<1>{new_ref}\g<2>", table, 1)
+            parts[b.sheet_part] = _bereich_erweitern(sheet, liste_ende).encode("utf-8")
+            parts[b.table_part] = _bereich_erweitern(table, liste_ende).encode("utf-8")
+
+        if strings:
+            parts[self.shared_part] = strings.xml()
+        if self.calc_part:
+            if neue_parts or umzug:  # Zeilen haben Blatt oder Nummer gewechselt: Excel baut die Kette neu auf
+                self._teil_entfernen(parts, self.calc_part)
+            else:
+                xml = parts[self.calc_part].decode("utf-8")
+                for name in geaendert:
+                    xml = _update_calc_chain(xml, blaetter[name].sheet_id, entfernt[name], nummern.get(name, []))
+                parts[self.calc_part] = xml.encode("utf-8")
+        wb = parts["xl/workbook.xml"].decode("utf-8")
+        if "fullCalcOnLoad" not in wb:
+            wb = re.sub(r"<calcPr\b", '<calcPr fullCalcOnLoad="1"', wb, 1)
+            parts["xl/workbook.xml"] = wb.encode("utf-8")
+
+        ziel.parent.mkdir(parents=True, exist_ok=True)
+        sicherung_anlegen(ziel)
+        tmp = ziel.with_name(ziel.name + ".tmp")
+        try:
+            with zipfile.ZipFile(tmp, "w") as z:
+                for info in self.infos:
+                    if info.filename in parts:
+                        z.writestr(info, parts[info.filename], compress_type=info.compress_type)
+                for name in neue_parts:
+                    z.writestr(name, parts[name], compress_type=zipfile.ZIP_DEFLATED)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+        try:
+            tmp.replace(ziel)
+        except PermissionError:
+            tmp.unlink(missing_ok=True)
+            raise VorlagenFehler(f"{ziel.name} ist gesperrt (in Excel geöffnet?) – bitte schließen und erneut starten.")
+        return ergebnis
+
+    def _anhaengen(self, sheet: str, eintraege: list, strings, date_style: int) -> tuple[str, list[int], list[int], int]:
+        """Zeilen (Zeile oder umziehende Zeile) unter die letzte belegte Zeile des Blatts schreiben.
+        Ergebnis: (Blatt-XML, neue Zeilennummern, entfernte leere Zeilen, letzte Tabellenzeile)."""
         rows = {int(m.group(1)): m for m in ROW_RE.finditer(sheet)}
         if 2 not in rows:
-            raise VorlagenFehler("Vorlagezeile 2 fehlt im Blatt 'Eintragungen'.")
+            raise VorlagenFehler("Vorlagezeile 2 fehlt im Belegblatt.")
         tmpl_row = rows[2].group(0)
         formulas = {}
         for m in CELL_RE.finditer(tmpl_row):
@@ -235,9 +425,19 @@ class ExcelVorlage:
             sheet = sheet[:m.start()] + sheet[m.end():]
 
         new_xml, numbers = [], []
-        for i, z in enumerate(zeilen):
+        for i, z in enumerate(eintraege):
             n = start + i
             numbers.append(n)
+            if isinstance(z, _Umzug):
+                cells = [c.group(0) for c in CELL_RE.finditer(z.zeile(n))]
+                spalten = {c.group(1) for c in CELL_RE.finditer(z.zeile(n))}
+                kopf = re.match(r"<row [^>]*?(?=/?>)", z.zeile(n)).group(0)
+                if n in later:
+                    cells += [c for c in _fremde_zellen(later.pop(n)) if re.match(r'<c r="([A-Z]+)', c).group(1)
+                              not in spalten]
+                new_xml.append((n, _spans_bis_h(kopf) + ">" + "".join(sorted(
+                    cells, key=lambda c: _col_nr(re.match(r'<c r="([A-Z]+)', c).group(1)))) + "</row>"))
+                continue
             fz = self.endziffer_bekannt(z.endziffer) if z.endziffer not in (None, "") else None
             cells = []
             if fz or z.endziffer not in (None, ""):
@@ -278,44 +478,89 @@ class ExcelVorlage:
             sheet = sheet.replace("</sheetData>", "".join(new_xml) + "</sheetData>", 1)
         else:
             sheet = sheet.replace("<sheetData/>", "<sheetData>" + "".join(new_xml) + "</sheetData>", 1)
-        sheet = self._pruefspalte(sheet, parts, strings)
-        sheet = re.sub(r'(<dimension ref=")[^"]*(")',
-                       lambda m: m.group(1) + _dimension(m.group(0), last, "H") + m.group(2), sheet, 1)
-        parts[self.sheet_part] = _bereich_erweitern(sheet, liste_ende).encode("utf-8")
+        return sheet, numbers, removable, last
 
-        table = _bereich_erweitern(parts[self.table_part].decode("utf-8"), liste_ende)
-        table = _pruefspalte_in_tabelle(table)
-        new_ref = f"A1:H{last}"
-        table = re.sub(r'(<table\b[^>]*?\sref=")[^"]*(")', rf"\g<1>{new_ref}\g<2>", table, 1)
-        table = re.sub(r'(<autoFilter\b[^>]*?\sref=")[^"]*(")', rf"\g<1>{new_ref}\g<2>", table, 1)
-        parts[self.table_part] = table.encode("utf-8")
+    def _monat_anlegen(self, parts, sheets: dict, blaetter: dict, name: str, neue_parts: list) -> "Blatt":
+        """Neuer Monats-Reiter als Kopie von "Eintragungen" (Kopf, Vorlagezeile 2, Spaltenbreiten, Formate)
+        mit eigener Tabelle; wird sortiert hinter die übrigen Reiter eingereiht."""
+        if name in self.blattnamen:
+            raise VorlagenFehler(f"Blatt '{name}' gibt es schon, aber ohne Belegtabelle (Spalten Endziffer … "
+                                 "Kilometerstand) – bitte umbenennen, dann erneut starten.")
+        quelle = blaetter[SHEET_EINTRAG]
+        tabname = f"Tankbelege_{name.replace('-', '_')}"
+        alt_tab = re.compile(rf"(?<![\w.]){re.escape(quelle.tabelle)}\[")
+        def frei(muster: str) -> str:
+            k = 1
+            while muster.format(k) in parts:
+                k += 1
+            return muster.format(k)
+        sheet_part, table_part = frei("xl/worksheets/sheet{}.xml"), frei("xl/tables/table{}.xml")
 
-        if strings:
-            parts[self.shared_part] = strings.xml()
-        if self.calc_part:
-            parts[self.calc_part] = _update_calc_chain(parts[self.calc_part].decode("utf-8"),
-                                                       self.sheet_index, removable, numbers)
+        xml = sheets[SHEET_EINTRAG]
+        xml = ROW_RE.sub(lambda m: m.group(0) if int(m.group(1)) < ERSTE_DATENZEILE else "", xml)
+        xml = re.sub(r'\stabSelected="[^"]*"', "", xml)
+        xml = re.sub(r"<selection\b[^>]*/>", "", xml)
+        xml = re.sub(r"<(hyperlinks|oleObjects|controls)\b.*?</\1>", "", xml, flags=re.S)
+        xml = re.sub(r"<(?:drawing|legacyDrawing|legacyDrawingHF|picture)\b[^>]*/>", "", xml)
+        xml = re.sub(r'\sxr\d?:uid="[^"]*"', "", xml)
+        xml = re.sub(r"<tableParts\b.*?</tableParts>|<tableParts\b[^>]*/>",
+                     '<tableParts count="1"><tablePart r:id="rId1"/></tableParts>', xml, flags=re.S)
+        xml = alt_tab.sub(f"{tabname}[", xml)
+        xml = re.sub(r'(<dimension ref=")[^"]*(")', r"\g<1>A1:H2\g<2>", xml, 1)
+        sheets[name] = xml
+
+        ids = [int(i) for p, d in parts.items() if p.startswith("xl/tables/")
+               for i in re.findall(rb'<table\b[^>]*?\sid="(\d+)"', d)]
+        t = parts[quelle.table_part].decode("utf-8")
+        t = re.sub(r'(<table\b[^>]*?\s)id="\d+"', rf'\g<1>id="{max(ids + [0]) + 1}"', t, 1)
+        t = re.sub(r'(<table\b[^>]*?\s)name="[^"]*"', rf'\g<1>name="{tabname}"', t, 1)
+        t = re.sub(r'(<table\b[^>]*?\s)displayName="[^"]*"', rf'\g<1>displayName="{tabname}"', t, 1)
+        t = re.sub(r'\sxr\d?:uid="[^"]*"', "", t)
+        t = re.sub(r"<sortState\b.*?</sortState>", "", t, flags=re.S)
+        t = alt_tab.sub(f"{tabname}[", t)
+        parts[table_part] = t.encode("utf-8")
+        parts[sheet_part] = xml.encode("utf-8")
+        rels = posixpath.join(posixpath.dirname(sheet_part), "_rels", posixpath.basename(sheet_part) + ".rels")
+        parts[rels] = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="'
+                       f'{NS["pr"]}"><Relationship Id="rId1" Type="{REL_TYP}/table" '
+                       f'Target="../tables/{posixpath.basename(table_part)}"/></Relationships>').encode("utf-8")
+        neue_parts += [sheet_part, table_part, rels]
+
+        ct = parts["[Content_Types].xml"].decode("utf-8")
+        ct = ct.replace("</Types>", f'<Override PartName="/{sheet_part}" ContentType="{CT_SHEET}"/>'
+                                    f'<Override PartName="/{table_part}" ContentType="{CT_TABLE}"/></Types>', 1)
+        parts["[Content_Types].xml"] = ct.encode("utf-8")
+        wr = parts["xl/_rels/workbook.xml.rels"].decode("utf-8")
+        rid = "rId" + str(max([int(i) for i in re.findall(r'Id="rId(\d+)"', wr)] + [0]) + 1)
+        wr = wr.replace("</Relationships>", f'<Relationship Id="{rid}" Type="{REL_TYP}/worksheet" '
+                                            f'Target="{posixpath.relpath(sheet_part, "xl")}"/></Relationships>', 1)
+        parts["xl/_rels/workbook.xml.rels"] = wr.encode("utf-8")
+
         wb = parts["xl/workbook.xml"].decode("utf-8")
-        if "fullCalcOnLoad" not in wb:
-            wb = re.sub(r"<calcPr\b", '<calcPr fullCalcOnLoad="1"', wb, 1)
-            parts["xl/workbook.xml"] = wb.encode("utf-8")
+        eintraege = list(re.finditer(r'<sheet\b[^>]*?name="([^"]*)"[^>]*/>', wb))
+        sid = max(int(re.search(r'sheetId="(\d+)"', m.group(0)).group(1)) for m in eintraege) + 1
+        pos = next((i for i, m in enumerate(eintraege) if MONAT_RE.fullmatch(m.group(1)) and m.group(1) > name),
+                   len(eintraege))
+        tag = f'<sheet name="{name}" sheetId="{sid}" r:id="{rid}"/>'
+        stelle = eintraege[pos].start() if pos < len(eintraege) else eintraege[-1].end()
+        wb = wb[:stelle] + tag + wb[stelle:]
+        def verschieben(m):
+            return f'{m.group(1)}"{int(m.group(2)) + 1 if int(m.group(2)) >= pos else m.group(2)}"'
+        wb = re.sub(r'(localSheetId=)"(\d+)"', verschieben, wb)
+        wb = re.sub(r'(activeTab=)"(\d+)"', verschieben, wb)
+        wb = re.sub(r'(firstSheet=)"(\d+)"', verschieben, wb)
+        parts["xl/workbook.xml"] = wb.encode("utf-8")
+        self.blattnamen = self.blattnamen + [name]
+        return Blatt(name, sheet_part, table_part, str(sid), tabname)
 
-        ziel.parent.mkdir(parents=True, exist_ok=True)
-        sicherung_anlegen(ziel)
-        tmp = ziel.with_name(ziel.name + ".tmp")
-        try:
-            with zipfile.ZipFile(tmp, "w") as z:
-                for info in self.infos:
-                    z.writestr(info, parts[info.filename], compress_type=info.compress_type)
-        except BaseException:
-            tmp.unlink(missing_ok=True)
-            raise
-        try:
-            tmp.replace(ziel)
-        except PermissionError:
-            tmp.unlink(missing_ok=True)
-            raise VorlagenFehler(f"{ziel.name} ist gesperrt (in Excel geöffnet?) – bitte schließen und erneut starten.")
-        return numbers
+    def _teil_entfernen(self, parts, part: str) -> None:
+        parts.pop(part, None)
+        ct = parts["[Content_Types].xml"].decode("utf-8")
+        parts["[Content_Types].xml"] = re.sub(rf'<Override PartName="/{re.escape(part)}"[^>]*/>', "", ct).encode("utf-8")
+        wr = parts["xl/_rels/workbook.xml.rels"].decode("utf-8")
+        name = posixpath.relpath(part, "xl")
+        parts["xl/_rels/workbook.xml.rels"] = re.sub(
+            rf'<Relationship\b[^>]*?Target="/?(?:xl/)?{re.escape(name)}"[^>]*/>', "", wr).encode("utf-8")
 
     def _liste_erweitern(self, parts, fahrzeuge: list[Fahrzeug], strings) -> int:
         """Neue Fahrzeuge unter die letzte belegte Zeile von "Liste KfZ_Fahrer" schreiben; gibt letzte Zeile zurück."""
