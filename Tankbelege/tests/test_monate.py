@@ -236,3 +236,15 @@ def test_fremdes_monatsblatt_nicht_in_pruefliste(tmp_path):
     wb.create_sheet("2025-12")["H3"] = "* eigene Notiz"
     wb.save(ziel)
     assert [(p.blatt, p.zeile) for p in pa.gelbe_zeilen(ziel)] == [("2026-01", 3)]
+
+
+def test_notiz_unter_monatstabelle_bleibt(tmp_path):
+    ziel = tmp_path / "z.xlsx"
+    ExcelVorlage(VORLAGE).speichern(ziel, [Zeile(1800, date(2026, 1, 20), 40.0, 70.0)])
+    wb = openpyxl.load_workbook(ziel)
+    wb["2026-01"]["A10"] = "Summe Januar"
+    wb.save(ziel)
+    ExcelVorlage(ziel).speichern(ziel, [Zeile(390, date(2026, 1, 21), 30.0, 52.5)], anhaengen=True)
+    wb = openpyxl.load_workbook(ziel)
+    assert wb["2026-01"]["A10"].value == "Summe Januar" and wb["Eintragungen"].max_row == 2
+    assert 390 in [r[0] for r in wb["2026-01"].iter_rows(min_row=3, values_only=True)]

@@ -313,9 +313,14 @@ class ExcelVorlage:
         self.umgezogen: dict[tuple, tuple] = {}
         umzug: dict[str, list] = {}  # Ziel-Reiter -> [(alte Ref, Zeilen-XML, Datum)]
         for blatt in list(sheets):
+            ende = re.search(r'<table\b[^>]*?\sref="[A-Z]+\d+:[A-Z]+(\d+)"',
+                             parts[blaetter[blatt].table_part].decode("utf-8"))
+            ende = int(ende.group(1)) if ende else 0
             sheet, raus, rest = sheets[blatt], [], []
             for m in ROW_RE.finditer(sheet):
                 n = int(m.group(1))
+                if n > ende:  # nur Zeilen der Belegtabelle, nicht z. B. Notizen darunter
+                    break
                 d = _zeilen_datum(m.group(0)) if n >= ERSTE_DATENZEILE else None
                 # Datum gelöscht: zurück nach "Eintragungen" (Text-Datum bleibt, wo es steht)
                 ohne = n >= ERSTE_DATENZEILE and blatt != SHEET_EINTRAG and _has_values(m.group(0)) and \
