@@ -1566,3 +1566,13 @@ def test_seitenbild_ist_hauptinput_der_ki(tmp_path, fz, monkeypatch):
         if bild is not None else None)
     d = bc.auswerten(seite, fz, "deu", ki_anbieter.KiEinstellung("openrouter", "", "k"))
     assert liter(d) == [(4.06, 8.03), (21.61, 34.99)] and d.kilometerstand == 53909
+
+
+def test_literzahl_aus_betrag_und_literpreis_korrigiert(fz):
+    d = parse("*DIESEL\n1,889 EUR/Liter\n51,71 Liter SÄULENNUMMER 4 *\nA 116,57 EUR*\nTOTAL 116,57 EUR", fz)
+    assert liter(d) == [(61.71, 116.57)]
+
+
+def test_kennzeichen_direkt_hinter_dem_wort_und_zapfpunkt_liter(fz):
+    d = bc.parse_text("*000003 Diesel\n*Zp 03 75,65 1\nKFZ-KennzeichenGE EL 1031\n29.05.2026", fz)
+    assert d.fahrzeug.endziffer == 1031 and d.menge == 75.65

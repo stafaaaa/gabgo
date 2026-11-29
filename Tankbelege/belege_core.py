@@ -204,6 +204,7 @@ class FahrzeugListe:
 
     def find_in_text(self, text: str):
         """Sucht das Kennzeichen im Belegtext. Liefert (Fahrzeug, Rohwert, Hinweis)."""
+        text = re.sub(r"(kennzeichen)(?=[A-Z0-9])", r"\1 ", text, flags=re.I)  # "KFZ-KennzeichenGE EL 1031"
         candidates: list[str] = []
         alternativen: dict[str, str] = {}
         for line in text.splitlines():
@@ -395,7 +396,8 @@ def parse_text(text: str, fahrzeuge: FahrzeugListe) -> BelegDaten:
     gas_zeilen = _gas_zeilen(fuel_lines)
     mengen = []  # (Menge, Einheit, Gas?)
     for i, line in enumerate(fuel_lines):
-        ocr_l = UNIT_PRICE.search(line) and not QTY.search(line) and QTY_OCR.search(UNIT_PRICE.sub("", line))
+        ocr_l = (UNIT_PRICE.search(line) or re.match(r"\W*Zp\b", line, re.I)) and not QTY.search(line) \
+            and QTY_OCR.search(UNIT_PRICE.sub("", line))
         if WASH_WORDS.search(line) or UNIT_PRICE.search(line) and not QTY.search(line) and not ocr_l:
             continue
         if ocr_l:
@@ -468,6 +470,12 @@ def parse_text(text: str, fahrzeuge: FahrzeugListe) -> BelegDaten:
             price = round(daten.menge * unit_price, 2)
             daten.hinweise.append("Kraftstoffpreis aus Liter x Literpreis berechnet")
             daten.preis_berechnet = True
+        if unit_price and price and abs(daten.menge * unit_price - price) > 0.02:
+            q = round(price / unit_price, 2)  # Literzahl verlesen, z. B. 51,71 statt 61,71
+            if abs(q * unit_price - price) <= 0.01 and (_eine_ziffer_anders(daten.menge, q)
+                                                       or f"{q:.2f}".endswith(f"{daten.menge:.2f}")):
+                daten.hinweise.append(f"OCR-Korrektur Liter {_fmt(daten.menge)} -> {_fmt(q)} (Betrag / Literpreis)")
+                daten.menge = q
         daten.kraftstoff_preis = price
 
     for line in lines:
@@ -923,6 +931,15 @@ def _scan_bild(seite: BelegSeite) -> Image.Image | None:
         return None
 
 
+def _liter_passt(liter, preis) -> bool:
+    """Liter x typischer Literpreis (1,35–2,55 €, dritte Nachkommastelle 9) ergibt den Preis."""
+    if not liter or not preis or liter <= 0:
+        return False
+    basis = int(preis / liter * 100)
+    return any(1.35 <= (c * 10 + 9) / 1000 <= 2.55 and abs(round(liter * (c * 10 + 9) / 1000, 2) - preis) <= 0.006
+               for c in (basis - 1, basis, basis + 1))
+
+
 GELD_FELDER = ("menge", "einheit", "kraftstoff_preis", "waesche_preis", "posten", "summe", "gas_menge")
 
 
@@ -941,6 +958,12 @@ def _mit_textschicht(schicht: BelegDaten, results: list[BelegDaten]) -> BelegDat
         daten.hinweise = [h for h in daten.hinweise if not h.startswith(("Kraftstoffpreis", *(
             f"OCR unsicher bei {n}:" for n in GELD_FELDER)))]
         daten.hinweise += [h for h in r.hinweise if h.startswith("OCR-Korrektur") and h not in daten.hinweise]
+    if not _liter_passt(daten.menge, daten.kraftstoff_preis):
+        r = next((r for r in alle if _liter_passt(r.menge, r.kraftstoff_preis) and r.kraftstoff_preis is not None
+                  and not r.preis_berechnet), None)
+        if r is not None and (daten.kraftstoff_preis is None or r.kraftstoff_preis == daten.kraftstoff_preis):
+            daten.menge, daten.einheit, daten.kraftstoff_preis = r.menge, r.einheit, r.kraftstoff_preis
+            daten.hinweise = [h for h in daten.hinweise if not h.startswith("OCR unsicher bei menge:")]
     for n in ("fahrzeug", "datum", "kilometerstand"):
         if getattr(schicht, n) is not None:
             setattr(daten, n, getattr(schicht, n))
