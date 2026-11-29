@@ -26,7 +26,8 @@ Neben der Ziel-Datei legt die App beim Start und bei jeder Auswahl einer Ziel-Da
 `01_Offen_fuer_App` und `02_Durchgelaufen` an. Der Belege-Ordner steht dann auf `01_Offen_fuer_App`, und der
 Auswahldialog öffnet dort. Nach einem Import aus `01_Offen_fuer_App` verschiebt die App jede gelesene Belegdatei
 (PDF oder Bild) nach `02_Durchgelaufen`, erst nachdem die Excel-Datei gespeichert ist. Gibt es dort schon eine Datei
-mit demselben Namen, bekommt die neue einen Zeitstempel (`Beleg_20261129_1055.pdf`). Dateien mit Lesefehlern bleiben
+mit demselben Namen, bekommt die neue einen Zeitstempel (`Beleg_20261129_1055.pdf`). Dateien mit Lesefehlern oder
+einer nicht übernommenen Seite bleiben
 liegen. Die offene Prüf-Liste merkt sich den neuen Pfad. Aus anderen Belege-Ordnern wird nichts verschoben.
 
 ## Ablauf
