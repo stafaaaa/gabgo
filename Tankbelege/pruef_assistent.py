@@ -83,6 +83,10 @@ def vorschau_speichern(ziel: Path, datei: Path, seite: int, bedarf=(), ki_positi
     ordner = Path(ziel).parent / VORSCHAU_ORDNER
     ordner.mkdir(parents=True, exist_ok=True)
     name = vorschau_name(datei, seite)
+    n = 2
+    while (ordner / name).exists():  # gleichnamiger Scan eines früheren Imports: dessen Bild nicht überschreiben
+        name = f"{Path(vorschau_name(datei, seite)).stem}_{n}.png"
+        n += 1
     seite_bild = seitenbild(datei, seite)
     box = zuschnitt(seite_bild)
     bild = seite_bild.crop(box)
