@@ -112,16 +112,16 @@ def test_textlayer_pdf_und_duplikate(tmp_path):
     ziel = tmp_path / "Tanken_test.xlsx"
     erg = verarbeiten(VORLAGE, belege, ziel)
     assert [(n, z.liter, z.preis, z.kilometerstand) for n, z in erg.zeilen] == \
-        [(("2026-01", 3), 56.37, 112.9, 11836)]
-    assert erg.duplikate == 1
+        [(("2026-01", 3), 56.37, 101.41, 11836), (("2026-01", 4), "Wäsche", 11.49, 11836)]
+    assert erg.duplikate == 2
     protokoll = (tmp_path / "Tanken_test_pruefung.txt").read_text(encoding="utf-8-sig")
     assert "PDF-Dateien verarbeitet:   2 (2 Seiten)" in protokoll
     assert "Seiten insgesamt:          2" in protokoll
-    assert "Neu in Ziel-Excel:         1 Zeile (2026-01: Zeile 3)" in protokoll
+    assert "Neu in Ziel-Excel:         2 Zeilen (2026-01: Zeilen 3–4)" in protokoll
     assert "| a.pdf | Seite 1" in protokoll
 
     erg2 = verarbeiten(ziel, belege, tmp_path / "zweiter_lauf.xlsx")
-    assert erg2.zeilen == [] and erg2.duplikate == 2
+    assert erg2.zeilen == [] and erg2.duplikate == 4
 
 
 def test_ollama_antwort_wird_ausgewertet(vorlage, monkeypatch):
@@ -173,7 +173,7 @@ def test_defekter_beleg_bricht_lauf_nicht_ab(tmp_path):
     doc.new_page().insert_text((40, 60), BELEG_TEXT, fontsize=9)
     doc.save(belege / "b.pdf")
     erg = verarbeiten(VORLAGE, belege, tmp_path / "t.xlsx")
-    assert len(erg.zeilen) == 1 and erg.uebersprungen == 1
+    assert len(erg.zeilen) == 2 and erg.uebersprungen == 1
     assert "a_defekt.pdf (Seite 1): Datei nicht lesbar" in (tmp_path / "t_pruefung.txt").read_text(encoding="utf-8")
 
 
@@ -252,23 +252,24 @@ def test_bestehendes_ziel_wird_fortgeschrieben(tmp_path):
     ziel = tmp_path / "Tanken.xlsx"
     original = VORLAGE.read_bytes()
     erg = verarbeiten(VORLAGE, belege, ziel)
-    assert [n for n, _ in erg.zeilen] == [("2026-01", 3)] and not erg.angehaengt
+    assert [n for n, _ in erg.zeilen] == [("2026-01", 3), ("2026-01", 4)] and not erg.angehaengt
 
     beleg("b.pdf", BELEG_TEXT.replace("20/01/2026", "22/01/2026"))
     erg2 = verarbeiten(VORLAGE, belege, ziel)
-    assert erg2.angehaengt and erg2.duplikate == 1
-    assert [(n, z.datum) for n, z in erg2.zeilen] == [(("2026-01", 4), date(2026, 1, 22))]
+    assert erg2.angehaengt and erg2.duplikate == 2
+    assert [(n, z.datum) for n, z in erg2.zeilen] == [(("2026-01", 5), date(2026, 1, 22)),
+                                                      (("2026-01", 6), date(2026, 1, 22))]
     assert VORLAGE.read_bytes() == original
 
     ws = openpyxl.load_workbook(ziel)["2026-01"]
-    assert ws.tables["Tankbelege_2026_01"].ref == "A1:H4"
-    assert [ws.cell(r, 4).value.date() for r in range(3, 5)] == [date(2026, 1, 20), date(2026, 1, 22)]
-    assert ws.cell(4, 2).value == ws.cell(2, 2).value
+    assert ws.tables["Tankbelege_2026_01"].ref == "A1:H6"
+    assert [ws.cell(r, 4).value.date() for r in range(3, 7)] == [date(2026, 1, 20)] * 2 + [date(2026, 1, 22)] * 2
+    assert ws.cell(6, 2).value == ws.cell(2, 2).value
     protokoll = (tmp_path / "Tanken_pruefung.txt").read_text(encoding="utf-8-sig")
     assert protokoll.count("Prüfprotokoll Tankbelege") == 2 and "angehängt" in protokoll
 
     erg3 = verarbeiten(VORLAGE, belege, ziel)
-    assert erg3.zeilen == [] and erg3.duplikate == 2
+    assert erg3.zeilen == [] and erg3.duplikate == 4
 
 
 def test_fremde_datei_als_ziel_wird_abgelehnt(tmp_path):
@@ -344,7 +345,7 @@ def test_paralleler_import_wird_abgewiesen(tmp_path):
     alt = time.time() - verarbeitung.SPERRE_VERALTET - 5
     os.utime(sperre, (alt, alt))
     erg = verarbeiten(VORLAGE, belege, ziel)
-    assert len(erg.zeilen) == 1 and not sperre.exists()
+    assert len(erg.zeilen) == 2 and not sperre.exists()
 
 
 def test_neuer_zielordner_wird_angelegt(tmp_path):
@@ -356,7 +357,7 @@ def test_neuer_zielordner_wird_angelegt(tmp_path):
     doc.save(belege / "a.pdf")
     ziel = tmp_path / "neu" / "unter" / "Tanken_test.xlsx"
     erg = verarbeiten(VORLAGE, belege, ziel)
-    assert ziel.exists() and len(erg.zeilen) == 1
+    assert ziel.exists() and len(erg.zeilen) == 2
 
 
 def test_fest_hinterlegte_vorlage_mit_fallback(tmp_path):

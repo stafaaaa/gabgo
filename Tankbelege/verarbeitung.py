@@ -145,13 +145,41 @@ def _einzelpositionen(daten: bc.BelegDaten) -> list[Zeile]:
 
 
 def zeilen_aus_beleg(daten: bc.BelegDaten, quelle: str) -> list[Zeile]:
-    """Genau eine Zeile pro Beleg: Kraftstoffmenge (sonst die Art, z. B. "Wäsche") und die komplette Endsumme."""
+    """Hauptzeile (Kraftstoffmenge mit Kraftstoffbetrag, ohne Tankung die erste Position) und darunter je
+    Zusatzposition eine Zeile mit gleicher Endziffer, Datum und km: Wäsche mit "Wäsche", Gas mit der Menge in kg,
+    Sonstiges mit leerer Liter-Spalte; Preis ist jeweils der Einzelbetrag."""
+    endziffer = daten.fahrzeug.endziffer if daten.fahrzeug else None
+    km = daten.kilometerstand
+    zusatz = [(WAESCHE, WAESCHE, daten.waesche_preis)] if daten.hat_waesche else []
+    zusatz += [(art, daten.gas_menge if art == bc.ERDGAS else None, preis)
+               for art, preis in daten.posten if preis and preis > 0]
+    if daten.hat_kraftstoff:
+        preis = daten.kraftstoff_preis
+        if preis is None and daten.summe is not None:
+            rest = round(daten.summe - sum(p for _, _, p in zusatz), 2)
+            preis = rest if rest > 0 else None
+        if not zusatz:
+            preis = gesamtbetrag(daten) if preis is None else preis
+        haupt = Zeile(endziffer, daten.datum, daten.menge, preis, km, quelle)
+    elif zusatz:
+        art, _, preis = zusatz.pop(0)
+        haupt = Zeile(endziffer, daten.datum, art, gesamtbetrag(daten) if not zusatz else preis, km, quelle)
+    else:
+        return []
+    rest = round((gesamtbetrag(daten) or 0) - (haupt.preis or 0) - sum(p for _, _, p in zusatz), 2)
+    if haupt.preis is not None and rest > 0.02:  # nicht zugeordnete Posten (z. B. Shop, Gas ohne Betrag)
+        gas = daten.gas_menge if all(art != bc.ERDGAS for art, _, _ in zusatz) else None
+        zusatz.append((None, gas, rest))
+    return [haupt] + [Zeile(endziffer, daten.datum, liter, preis, km, quelle, zusatz=True)
+                      for _, liter, preis in zusatz]
+
+
+def _gesamtzeile(daten: bc.BelegDaten) -> Zeile | None:
+    """Eine Zeile mit der kompletten Endsumme, wie sie die Vorversion je Beleg eingetragen hat."""
     endziffer = daten.fahrzeug.endziffer if daten.fahrzeug else None
     posten = [art for art, preis in daten.posten if preis and preis > 0]
     art = daten.menge if daten.hat_kraftstoff else WAESCHE if daten.hat_waesche else posten[0] if posten else None
-    if art is None:
-        return []
-    return [Zeile(endziffer, daten.datum, art, gesamtbetrag(daten), daten.kilometerstand, quelle)]
+    return None if art is None else Zeile(endziffer, daten.datum, art, gesamtbetrag(daten))
 
 
 def verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki=None,
@@ -274,8 +302,8 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
         rest = daten.rest()
         if rest is not None and rest > 0.02:
             if literpreis_bestaetigt(daten):
-                hinweise.append(f"{seite.name}: {_eur(rest)} Shop-/Restbetrag nicht zugeordnet "
-                                f"(Kraftstoff rechnerisch bestätigt).")
+                hinweise.append(f"{seite.name}: {_eur(rest)} Shop-/Restbetrag ohne Art als eigene Zeile "
+                                f"eingetragen (Kraftstoff rechnerisch bestätigt).")
             else:
                 hinweise.append(f"{seite.name}: Summe {_eur(daten.summe)}, erfasst {_eur(daten.erfasst())} – "
                                 f"{_eur(rest)} keiner Position zugeordnet, bitte prüfen.")
@@ -290,11 +318,17 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
         uebernommen = False
         pz = _mit_pruefhinweis(daten, zeilen, id(daten) in km_ergaenzt)
         alt = [schluessel(z.key()) for z in _einzelpositionen(daten)]
-        nur_kraftstoff = daten.hat_kraftstoff and daten.kraftstoff_preis and len(alt) > 1 and alt[0] in vorher  # früher nur Kraftstoffbetrag
-        if alt and (all(k in vorher for k in alt) or nur_kraftstoff) and any(schluessel(z.key()) not in alt for z in pz):
+        if alt and all(k in vorher for k in alt) and any(schluessel(z.key()) not in alt for z in pz):
             ergebnis.duplikate += 1
             hinweise.append(f"{seite.name}: steht schon mit einzelnen Positionen in der Datei (früherer Import) – "
                             f"übersprungen ({', '.join(_zeile_text(z) for z in _einzelpositionen(daten))})")
+            continue
+        gesamt = _gesamtzeile(daten)
+        gk = schluessel(gesamt.key()) if gesamt else None
+        if gk in vorher and any(schluessel(z.key()) != gk for z in pz):
+            ergebnis.duplikate += 1
+            hinweise.append(f"{seite.name}: steht schon als eine Zeile mit der Gesamtsumme in der Datei (früherer "
+                            f"Import) – übersprungen ({_zeile_text(gesamt)})")
             continue
         ziele = {}
         for z in pz:
@@ -310,7 +344,18 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
                  and not _korrigiert(schluessel(z.key()), korrigiert)]  # schon vorhandene Positionen zählen als Treffer
         if any(id(z) not in ziele for z in offen):
             ziele = {}  # derselbe Beleg nur, wenn alle Positionen übereinstimmen (z. B. nicht nur die Wäsche)
+        haupt = None  # Hauptzeile "neu" oder "dup": Zusatzzeilen desselben Belegs folgen ihr
         for z in pz:
+            if z.zusatz and haupt == "dup":
+                ergebnis.duplikate += 1
+                continue
+            if z.zusatz and haupt == "neu":  # gleiche Wäsche o. Ä. auf einem anderen Beleg ist kein Duplikat
+                gesehen.add(schluessel(z.key()))
+                eintraege.append(schluessel(z.key()))
+                neue.append(z)
+                continue
+            if not z.zusatz:
+                haupt = "dup"
             if _korrigiert(schluessel(z.key()), korrigiert):
                 ergebnis.duplikate += 1
                 hinweise.append(f"{seite.name}: im Prüf-Assistenten schon korrigiert – übersprungen ({_zeile_text(z)})")
@@ -347,6 +392,7 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
                     hinweise.append(f"{seite.name}: {ort_text(n)}: {grund}.")
                 ergaenzen[n] = z
                 ergebnis.ergaenzt.append((n, z))
+                haupt = "anders" if not z.zusatz else haupt
                 hinweise.append(f"{seite.name}: {ort_text(n)} ohne Endziffer ist derselbe Beleg – "
                                 f"Endziffer {z.endziffer} dort ergänzt statt doppelt eingetragen.")
                 continue
@@ -355,8 +401,10 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
                                 f"durch diesen vollständigeren ersetzt.")
                 ergebnis.duplikate += 1
                 neue[i] = z if z.kilometerstand is not None else replace(z, kilometerstand=neue[i].kilometerstand)
+                haupt = "anders" if not z.zusatz else haupt
                 continue
             neue.append(z)
+            haupt = "neu" if not z.zusatz else haupt
         if neu_angelegt and uebernommen:
             fz = daten.fahrzeug
             ergebnis.neue_fahrzeuge.append(fz)
@@ -533,7 +581,7 @@ def _km_zuordnung(excel: ExcelVorlage, belege: list[bc.BelegDaten]) -> set[int]:
 
 
 def _unvollstaendig(z: Zeile) -> bool:
-    return z.endziffer in (None, "") or z.datum is None or z.liter is None
+    return z.endziffer in (None, "") or z.datum is None or (z.liter is None and not z.zusatz)
 
 
 def _teil_gleich(neu: tuple, alt: tuple) -> bool:
@@ -574,7 +622,9 @@ def _mit_pruefhinweis(daten: bc.BelegDaten, zeilen: list[Zeile], km_ergaenzt: bo
     aus = []
     for i, z in enumerate(zeilen):
         gruende = list(beleg)
-        if z.liter is None:
+        if z.zusatz:  # Zusatzzeile: nur Gründe, die den ganzen Beleg betreffen (Endziffer, Datum)
+            pass
+        elif z.liter is None:
             gruende.append("Position unklar, nur Summe erkannt" if z.preis else "Position und Betrag fehlen")
         else:
             if not isinstance(z.liter, str) and "menge" in unsicher:
@@ -592,7 +642,7 @@ def _mit_pruefhinweis(daten: bc.BelegDaten, zeilen: list[Zeile], km_ergaenzt: bo
                     gruende.append("Handschrift/km fehlt oder unleserlich")
             elif "kilometerstand" in unsicher:
                 gruende.append("Handschrift/km unsicher")
-        if i == 0 and z.liter is not None and rest is not None and abs(rest) > 0.02:
+        if i == 0 and z.liter is not None and not z.zusatz and rest is not None and abs(rest) > 0.02:
             gruende.append(f"{_eur(rest)} keiner Position zugeordnet" if rest > 0
                            else "Positionen übersteigen die Summe")
         if gruende and km_ergaenzt:

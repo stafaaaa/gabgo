@@ -75,7 +75,7 @@ def test_vorhandene_eintragungen_ziehen_einmalig_um(tmp_path):
     assert len(belegzeilen(ziel)) == 2 and openpyxl.load_workbook(ziel).sheetnames[-1] == "Eintragungen"
     _pdf(tmp_path / "B", "a.pdf", "Super 56,37 l 101,41\n1,799 €/l\nGlanzwäsche 11,49\nSumme 112,90" + FUSS)
     erg = verarbeiten(VORLAGE, tmp_path / "B", ziel)
-    assert erg.zeilen == [] and erg.duplikate == 1  # derselbe Beleg aus dem früheren Import
+    assert erg.zeilen == [] and erg.duplikate == 2  # derselbe Beleg aus dem früheren Import
     assert any("2 vorhandene Zeilen" in h and "Monats-Reiter verschoben" in h for h in erg.hinweise)
     wb = openpyxl.load_workbook(ziel)
     assert wb["Eintragungen"].max_row == 2 and wb["Eintragungen"].tables["Tabelle6"].ref == "A1:H2"

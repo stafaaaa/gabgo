@@ -85,6 +85,7 @@ class Zeile:
     quelle: str = ""
     pruefhinweis: str = ""  # Spalte H, z. B. "* Bitte prüfen/vervollständigen: ..."
     vorschau: str = ""  # relativer Link auf den Bildausschnitt, z. B. "Belege_Vorschau/Scan_S1.png"
+    zusatz: bool = False  # Zusatzposition (Wäsche, Gas, …) unter der Hauptzeile desselben Belegs
 
     def key(self):
         liter = self.liter if self.liter is None or isinstance(self.liter, str) else round(float(self.liter), 2)

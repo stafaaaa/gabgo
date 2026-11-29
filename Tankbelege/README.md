@@ -61,13 +61,19 @@ letzten 10 Sicherungen, ältere werden gelöscht. Ist keine Sicherung möglich, 
    (Endziffer, Kennzeichen falls erkannt, Fahrer „Neu“; beim Anhängen mit Kennzeichen/Fahrer aus der festen
    Vorlage, falls es dort steht). Die SVERWEIS-Bereiche in B/C werden bei Bedarf erweitert; das
    Prüfprotokoll vermerkt die Neuanlage.
-3. Jeder Beleg ergibt genau eine Zeile `Endziffer | Datum | Liter-Spalte | Preis | km`. Preis ist die komplette
-   Endsumme vom Bon (Summe/Gesamtbetrag/Total) inkl. Wäsche, Erdgas, AdBlue, Shop usw. – nichts wird doppelt
-   gezählt. In der Liter-Spalte steht die getankte Menge (l oder kg, auch CNG/LPG/Autogas). Stehen Sprit und
-   Erdgas auf einem Bon, nur die Sprit-Menge; die Erdgas-Menge nur, wenn ausschließlich Erdgas getankt wurde.
-   Ohne Tankung steht dort die Art (`Wäsche`, `AdBlue`, `Pflege`, `Wischwasser`, `Motoröl`, `Zubehör`).
-   Wäsche mit 0,00 € zählt nicht. Die einzelnen Positionen und ein nicht zugeordneter Restbetrag stehen im
-   Prüfprotokoll.
+3. Jede Position eines Belegs bekommt ihre eigene Zeile `Endziffer | Datum | Liter-Spalte | Preis | km` mit
+   ihrem Einzelpreis – nie die Gesamtsumme. Oben steht die Hauptzeile (Kraftstoff mit Liter bzw. kg, auch
+   CNG/LPG/Autogas, und dem Kraftstoffbetrag), direkt darunter je Zusatzposition eine Zeile mit derselben
+   Endziffer, demselben Datum und Kilometerstand:
+   - Wäsche: in der Liter-Spalte `Wäsche`;
+   - Gas neben Sprit: nur die Mengenzahl in kg (z. B. `3`); nur Gas getankt: Gas ist die Hauptzeile;
+   - sonstige Posten (AdBlue, Pflege, Shop, ein keiner Art zuordenbarer Restbetrag …): Liter-Spalte leer.
+   Ohne Tankung steht in der Hauptzeile die Art (`Wäsche`, `AdBlue`, `Pflege`, `Wischwasser`, `Motoröl`,
+   `Zubehör`). Wäsche mit 0,00 € zählt nicht. Alle Zeilen eines Belegs landen zusammen im Monats-Reiter.
+   Ob ein Beleg schon in der Datei steht, entscheidet die Hauptzeile; eine gleich teure Wäsche auf einem
+   anderen Beleg gilt nicht als Duplikat. Belege, die eine Vorversion als eine Zeile mit der Gesamtsumme
+   eingetragen hat, werden nicht noch einmal gebucht. Zusatzzeilen sind nur gelb, wenn Endziffer oder Datum
+   des ganzen Belegs fehlen.
 4. Optional ergänzt eine KI fehlende oder unsichere Felder. Auswahl in der Oberfläche: Aus (nur OCR),
    Ollama (lokal), OpenRouter (Standard `anthropic/claude-haiku-5.5`), OpenAI, Gemini oder Anthropic direkt.
    Mit „Seitenbild senden“ bekommt ein Vision-Modell das Belegbild, der OCR-Text geht als Hilfe mit.

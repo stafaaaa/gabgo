@@ -267,6 +267,7 @@ class BelegDaten:
     waesche_preis: float | None = None
     kilometerstand: int | None = None
     summe: float | None = None
+    gas_menge: float | None = None  # Erdgas-Menge (kg) neben Sprit auf demselben Bon
     posten: tuple = ()  # ((Art, Betrag), ...) z. B. ("AdBlue", 8.99) – alles außer Kraftstoff und Wäsche
     tankkarte: bool = False  # mit Tankkarte bezahlt: fehlende km/Endziffer sind dann normal
     hinweise: list[str] = field(default_factory=list)
@@ -400,6 +401,7 @@ def parse_text(text: str, fahrzeuge: FahrzeugListe) -> BelegDaten:
     if mengen:
         daten.menge, daten.einheit, _ = (sprit or mengen)[0]
     if sprit and len(sprit) < len(mengen):  # Sprit + Erdgas: Liter-Spalte nur Sprit, Erdgas als Position
+        daten.gas_menge = next(m[0] for m in mengen if m[2])
         gas_texte = [fuel_lines[i] for i in sorted(gas_zeilen)]
         fuel_lines = [z for i, z in enumerate(fuel_lines) if i not in gas_zeilen]
         gas_preis = next((v for z in reversed(gas_texte) for v in reversed(betraege(z)) if v > 0), None)
