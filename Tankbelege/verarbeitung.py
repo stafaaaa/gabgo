@@ -130,6 +130,15 @@ def gesamtbetrag(daten: bc.BelegDaten) -> float | None:
     return daten.summe
 
 
+def _einzelpositionen(daten: bc.BelegDaten) -> list[Zeile]:
+    """Positionen wie frühere Versionen sie je eine Zeile eingetragen haben (Kraftstoff, Wäsche, Zusatzposten)."""
+    endziffer = daten.fahrzeug.endziffer if daten.fahrzeug else None
+    aus = [Zeile(endziffer, daten.datum, daten.menge, daten.kraftstoff_preis, daten.kilometerstand)] \
+        if daten.hat_kraftstoff and daten.kraftstoff_preis else []
+    aus += [Zeile(endziffer, daten.datum, WAESCHE, daten.waesche_preis)] if daten.hat_waesche else []
+    return aus + [Zeile(endziffer, daten.datum, art, preis) for art, preis in daten.posten if preis and preis > 0]
+
+
 def zeilen_aus_beleg(daten: bc.BelegDaten, quelle: str) -> list[Zeile]:
     """Genau eine Zeile pro Beleg: Kraftstoffmenge (sonst die Art, z. B. "Wäsche") und die komplette Endsumme."""
     endziffer = daten.fahrzeug.endziffer if daten.fahrzeug else None
@@ -273,6 +282,12 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
         neu_angelegt = daten.fahrzeug is not None and daten.fahrzeug.neu and daten.fahrzeug not in ergebnis.neue_fahrzeuge
         uebernommen = False
         pz = _mit_pruefhinweis(daten, zeilen, id(daten) in km_ergaenzt)
+        alt = [schluessel(z.key()) for z in _einzelpositionen(daten)]
+        if alt and all(k in gesehen for k in alt) and any(schluessel(z.key()) not in alt for z in pz):
+            ergebnis.duplikate += 1
+            hinweise.append(f"{seite.name}: steht schon mit einzelnen Positionen in der Datei (früherer Import) – "
+                            f"übersprungen ({', '.join(_zeile_text(z) for z in _einzelpositionen(daten))})")
+            continue
         ziele = {}
         for z in pz:
             if _unvollstaendig(z):
