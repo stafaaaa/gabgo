@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import time
 import zipfile
 from contextlib import contextmanager
@@ -28,6 +29,7 @@ class Ergebnis:
     seiten_je_datei: dict[Path, int] = field(default_factory=dict)
     neue_fahrzeuge: list = field(default_factory=list)
     ergaenzt: list[tuple[int, Zeile]] = field(default_factory=list)
+    verschoben: dict[Path, Path] = field(default_factory=dict)
 
     def zaehlung(self, pdf: bool) -> tuple[int, int]:
         """(Dateien, Seiten) für PDFs bzw. Bilddateien."""
@@ -53,7 +55,8 @@ class Ergebnis:
             f"Mit Prüfhinweis (gelb):    {sum(1 for _, z in self.zeilen if z.pruefhinweis)} Zeilen",
         ] + ([f"In Zeilen ohne Endziffer ergänzt: {', '.join(str(n) for n, _ in self.ergaenzt)}"]
              if self.ergaenzt else []) + ([f"Neue Fahrzeuge angelegt:   {', '.join(str(f.endziffer) for f in self.neue_fahrzeuge)}"]
-             if self.neue_fahrzeuge else [])
+             if self.neue_fahrzeuge else []) + ([f"Nach {pruef_assistent.FERTIG_ORDNER} verschoben: "
+                                                 f"{len(self.verschoben)} Dateien"] if self.verschoben else [])
 
 
 def pruefung_pfad(ziel: Path) -> Path:
@@ -186,6 +189,7 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
     gelesen: list[tuple] = []
     quellen: dict[str, tuple] = {}
     ki_positionen: dict[str, tuple] = {}
+    nicht_gelesen: set[Path] = set()  # Dateien mit Lesefehlern bleiben zum erneuten Versuch liegen
     fortschritt(0, gesamt, "Starte ...")
     for nr, seite in enumerate(bc.iter_belege(belege_ordner), 1):
         fortschritt(nr - 1, gesamt, f"Lese {seite.name}")
@@ -193,16 +197,19 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
         ergebnis.seiten_je_datei[seite.datei] = ergebnis.seiten_je_datei.get(seite.datei, 0) + 1
         if seite.fehler:
             hinweise.append(f"{seite.name}: Datei nicht lesbar – {seite.fehler}")
+            nicht_gelesen.add(seite.datei)
             ergebnis.uebersprungen += 1
             continue
         if seite.image is not None and not tesseract:
             hinweise.append(f"{seite.name}: übersprungen – kein Textlayer und kein Tesseract.")
+            nicht_gelesen.add(seite.datei)
             ergebnis.uebersprungen += 1
             continue
         try:
             daten = bc.auswerten(seite, excel.fahrzeuge, lang, ki, log)
         except Exception as exc:  # einzelner defekter Beleg darf den Lauf nicht abbrechen
             hinweise.append(f"{seite.name}: Fehler beim Lesen – {exc}")
+            nicht_gelesen.add(seite.datei)
             ergebnis.uebersprungen += 1
             continue
         finally:
@@ -342,14 +349,54 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
     nummern = excel.speichern(ziel, neue, anhaengen=anhaengen, neue_fahrzeuge=ergebnis.neue_fahrzeuge,
                               ergaenzen=ergaenzen)
     ergebnis.zeilen = list(zip(nummern, neue))
+    ergebnis.verschoben = verarbeitete_verschieben(belege_ordner, ergebnis.seiten_je_datei, nicht_gelesen, hinweise)
     try:  # gelbe Zeilen für „Gelbe Belege korrigieren“ merken, auch über spätere Stapel und Ziel-Dateien hinweg
         import offene_liste
-        offene_liste.aufnehmen(ziel, belege_ordner, {(d.name, s): d for d, s in quellen.values()}, warten=120)
+        neu = ergebnis.verschoben
+        offene_liste.aufnehmen(ziel, belege_ordner, {(d.name, s): neu.get(d, d) for d, s in quellen.values()},
+                               warten=120, verschoben={str(a.resolve()): str(n) for a, n in neu.items()})
     except Exception as exc:
         hinweise.append(f"Offene Prüfungen nicht gespeichert: {exc}")
     _schreibe_pruefung(ergebnis, vorlage, belege_ordner, ki)
     fortschritt(gesamt, gesamt, "Fertig")
     return ergebnis
+
+
+def fertig_pfad(datei: Path, jetzt: datetime | None = None) -> Path:
+    """Platz in „02_Durchgelaufen“ neben dem Belege-Ordner; vorhandene Dateien werden nie überschrieben."""
+    ordner = datei.parent.parent / pruef_assistent.FERTIG_ORDNER
+    neu = ordner / datei.name
+    stempel = (jetzt or datetime.now()).strftime("_%Y%m%d_%H%M")
+    n = 1
+    while neu.exists():
+        neu = ordner / f"{datei.stem}{stempel}{f'_{n}' if n > 1 else ''}{datei.suffix}"
+        n += 1
+    return neu
+
+
+def verarbeitete_verschieben(belege_ordner: Path, dateien, nicht_gelesen: set, hinweise: list) -> dict[Path, Path]:
+    """Gelesene Belegdateien aus „01_Offen_fuer_App“ nach „02_Durchgelaufen“ verschieben (erst nach dem Speichern
+    der Excel-Datei). Andere Belege-Ordner bleiben unverändert. Ergebnis: {alter Pfad: neuer Pfad}."""
+    if Path(belege_ordner).name.casefold() != pruef_assistent.OFFEN_ORDNER.casefold():
+        return {}
+    aus = {}
+    for datei in dateien:
+        if datei in nicht_gelesen:
+            hinweise.append(f"{datei.name}: bleibt in {pruef_assistent.OFFEN_ORDNER} (nicht vollständig gelesen).")
+            continue
+        try:
+            neu = fertig_pfad(datei)
+            neu.parent.mkdir(exist_ok=True)
+            if neu.exists():
+                raise FileExistsError(neu.name)
+            shutil.move(str(datei), str(neu))
+        except OSError as exc:  # z. B. im PDF-Betrachter geöffnet
+            hinweise.append(f"{datei.name}: nicht nach {pruef_assistent.FERTIG_ORDNER} verschoben – {exc}")
+            continue
+        aus[datei] = neu.resolve()
+        hinweise.append(f"{datei.name}: nach {pruef_assistent.FERTIG_ORDNER} verschoben"
+                        + (f" als {neu.name}." if neu.name != datei.name else "."))
+    return aus
 
 
 def _zeilen(daten: bc.BelegDaten, quelle: str) -> list[Zeile]:

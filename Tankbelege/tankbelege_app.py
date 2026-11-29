@@ -17,7 +17,7 @@ import einstellungen
 import offene_liste
 from excel_vorlage import VorlagenFehler
 from ki_anbieter import ANBIETER, KiEinstellung
-from pruef_assistent import PruefFenster
+from pruef_assistent import FERTIG_ORDNER, OFFEN_ORDNER, PruefFenster
 from verarbeitung import verarbeiten, _zeile_text
 
 APP_DIR = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -71,6 +71,16 @@ def standard_ziel(vorlage: Path | None = None) -> Path:
     eigene = vorlage is not None and Path(vorlage).resolve().parent not in programm
     ordner = Path(vorlage).parent if eigene else DATEN_DIR
     return ordner / f"Tanken_{date.today():%Y_%m}_ausgefuellt.xlsx"
+
+
+def ordner_anlegen(ziel: Path) -> Path | None:
+    """„01_Offen_fuer_App“ und „02_Durchgelaufen“ neben der Ziel-Datei anlegen; liefert den Eingangsordner."""
+    haupt = Path(ziel).parent
+    if not haupt.is_dir():
+        return None
+    for name in (OFFEN_ORDNER, FERTIG_ORDNER):
+        (haupt / name).mkdir(exist_ok=True)
+    return haupt / OFFEN_ORDNER
 
 
 def ki_aus_einstellungen(daten: dict) -> tuple[str, dict[str, dict]]:
@@ -154,6 +164,7 @@ class App:
         frm.rowconfigure(7, weight=1)
         root.protocol("WM_DELETE_WINDOW", self._schliessen)
         root.after(100, self._poll)
+        self._ordner_anlegen()
         self._offene_zaehlen(aufnehmen=True)
 
     def _merke_anbieter(self):
@@ -203,8 +214,25 @@ class App:
         except Exception:
             pass
 
+    def _ordner_anlegen(self, umstellen: bool = True) -> Path | None:
+        """Ordner neben der Ziel-Datei anlegen. umstellen: Belege-Ordner auf „01_Offen_fuer_App“ stellen, wenn er
+        leer, nicht vorhanden, der Standardordner oder der Eingangsordner einer anderen Ziel-Datei ist."""
+        try:
+            offen = ordner_anlegen(Path(self.ziel.get().strip())) if self.ziel.get().strip() else None
+        except OSError as exc:
+            self._schreibe(f"Ordner {OFFEN_ORDNER}/{FERTIG_ORDNER} nicht angelegt: {exc}")
+            return None
+        b = self.belege.get().strip()
+        if umstellen and offen and (not b or not Path(b).is_dir() or Path(b) == STANDARD_BELEGE
+                                    or Path(b).name.casefold() == OFFEN_ORDNER.casefold()):
+            self.belege.set(str(offen))
+        return offen
+
     def _waehle_ordner(self):
-        p = filedialog.askdirectory(title="Belege-Ordner")
+        offen = self._ordner_anlegen()
+        b = self.belege.get().strip()
+        start = offen or (Path(b) if b and Path(b).is_dir() else None)
+        p = filedialog.askdirectory(title="Belege-Ordner", **({"initialdir": str(start)} if start else {}))
         if p:
             self.belege.set(p)
 
@@ -215,6 +243,7 @@ class App:
                                          filetypes=[("Excel", "*.xlsx")], confirmoverwrite=False)
         if p:
             self.ziel.set(p)
+            self._ordner_anlegen()
 
     def _schreibe(self, text: str):
         self.log.configure(state="normal")
@@ -237,6 +266,7 @@ class App:
             self.ziel.set(str(ziel))
         if ziel.resolve() == vorlage.resolve():
             return messagebox.showerror("Fehler", "Die Originalvorlage darf nicht überschrieben werden.")
+        self._ordner_anlegen(umstellen=False)
         self._einstellungen_speichern()
         ki = ki_einstellung(self.anbieter_key, self.ki_daten)
         if ANBIETER[ki.anbieter][2] and not ki.api_key:

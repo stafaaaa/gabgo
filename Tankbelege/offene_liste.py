@@ -163,21 +163,23 @@ def _zuordnen(eintraege: list[OffenerBeleg], zeilen: list[pa.PruefZeile]) -> dic
 def _pdf_suchen(p: pa.PruefZeile, belege_ordner: Path | None, pdfs: dict | None) -> tuple[str, int]:
     name, seite = p.quelle() or ("", 0)
     pdf = (pdfs or {}).get((name, seite))
-    if pdf is None and name and belege_ordner and "/" not in name and "\\" not in name \
-            and (Path(belege_ordner) / name).is_file():
-        pdf = Path(belege_ordner) / name
+    if pdf is None:
+        pdf = pa.beleg_suchen(belege_ordner, name)
     return (str(Path(pdf).resolve()) if pdf else "", seite)
 
 
 def aufnehmen(ziel: Path, belege_ordner: Path | None = None, pdfs: dict | None = None, neue: bool = True,
-              warten: float = 15.0) -> None:
+              warten: float = 15.0, verschoben: dict | None = None) -> None:
     """Gelbe Zeilen der Ziel-Datei in die Liste übernehmen und Einträge dieser Datei abgleichen
     (korrigierte fallen weg, verschobene bekommen die neue Zeilennummer). Andere Ziel-Dateien bleiben unberührt.
-    pdfs: {(Dateiname, Seite): Pfad} aus dem gerade gelaufenen Import; neue=False: nur abgleichen."""
+    pdfs: {(Dateiname, Seite): Pfad} aus dem gerade gelaufenen Import; neue=False: nur abgleichen.
+    verschoben: {alter Pfad: neuer Pfad} verschobener Belegdateien – gilt für Einträge aller Ziel-Dateien."""
     ziel = Path(ziel).resolve()
     with _gesperrt(warten):  # Excel erst unter der Sperre lesen, sonst fehlen Zeilen eines gerade fertigen Imports
         zeilen = pa.gelbe_zeilen(ziel)
         liste, ziele = _lesen()
+        for e in liste:
+            e.pdf = str((verschoben or {}).get(e.pdf, e.pdf))
         eigene = [e for e in liste if Path(e.ziel) == ziel]
         treffer = _zuordnen(eigene, zeilen)
         behalten = []

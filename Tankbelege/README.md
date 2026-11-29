@@ -20,6 +20,15 @@ ausgewählt. Die App nimmt zuerst die Vorlage im Programmordner (beim Setup `C:\
 und sonst die in die EXE eingebettete Kopie. Eine andere Vorlage geht nur noch per Kommandozeile mit
 `--vorlage`.
 
+## Ordner
+
+Neben der Ziel-Datei legt die App beim Start und bei jeder Auswahl einer Ziel-Datei die Ordner
+`01_Offen_fuer_App` und `02_Durchgelaufen` an. Der Belege-Ordner steht dann auf `01_Offen_fuer_App`, und der
+Auswahldialog öffnet dort. Nach einem Import aus `01_Offen_fuer_App` verschiebt die App jede gelesene Belegdatei
+(PDF oder Bild) nach `02_Durchgelaufen`, erst nachdem die Excel-Datei gespeichert ist. Gibt es dort schon eine Datei
+mit demselben Namen, bekommt die neue einen Zeitstempel (`Beleg_20261129_1055.pdf`). Dateien mit Lesefehlern bleiben
+liegen. Die offene Prüf-Liste merkt sich den neuen Pfad. Aus anderen Belege-Ordnern wird nichts verschoben.
+
 ## Ablauf
 
 1. Jede PDF-Seite bzw. jedes Bild (PDF/PNG/JPG/TIF) ist ein Beleg. Text kommt aus dem PDF-Textlayer

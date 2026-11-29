@@ -306,6 +306,21 @@ def _vorschau_pfad(ziel: Path, link: str) -> Path | None:
     return Path(ziel).parent / VORSCHAU_ORDNER / m.group(1) if m and ".." not in m.group(1) else None
 
 
+OFFEN_ORDNER, FERTIG_ORDNER = "01_Offen_fuer_App", "02_Durchgelaufen"
+
+
+def beleg_suchen(belege_ordner: Path | None, name: str) -> Path | None:
+    """Belegdatei per Namen im Belege-Ordner finden – oder im Geschwister-Ordner „02_Durchgelaufen“,
+    wohin der Import verarbeitete Dateien aus „01_Offen_fuer_App“ verschiebt."""
+    # nur einfache Dateinamen, keine Netzwerk- oder absoluten Pfade aus der Arbeitsmappe
+    if not belege_ordner or not name or not re.fullmatch(r"[^\\/:]+", name):
+        return None
+    ordner = [Path(belege_ordner)]
+    if ordner[0].name.casefold() == OFFEN_ORDNER.casefold():
+        ordner.append(ordner[0].parent / FERTIG_ORDNER)
+    return next((o / name for o in ordner if (o / name).is_file()), None)
+
+
 def bild_laden(p: PruefZeile, ziel: Path, belege_ordner: Path | None, pdf: str = "", seite: int = 0
                ) -> Image.Image | None:
     """Gespeicherter Ausschnitt, sonst die beim Import gemerkte Belegdatei bzw. die Seite aus dem Belege-Ordner
@@ -320,10 +335,10 @@ def bild_laden(p: PruefZeile, ziel: Path, belege_ordner: Path | None, pdf: str =
         except Exception:
             pass
     q = p.quelle()
-    # nur einfache Dateinamen im Belege-Ordner, keine Netzwerk- oder absoluten Pfade aus der Arbeitsmappe
-    if q and belege_ordner and re.fullmatch(r"[^\\/:]+", q[0]) and (Path(belege_ordner) / q[0]).is_file():
+    datei = beleg_suchen(belege_ordner, q[0]) if q else None
+    if datei:
         try:
-            return zuschneiden(seitenbild(Path(belege_ordner) / q[0], q[1]))
+            return zuschneiden(seitenbild(datei, q[1]))
         except Exception:
             return None
     return None
