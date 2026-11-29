@@ -284,7 +284,8 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
         uebernommen = False
         pz = _mit_pruefhinweis(daten, zeilen, id(daten) in km_ergaenzt)
         alt = [schluessel(z.key()) for z in _einzelpositionen(daten)]
-        if alt and all(k in vorher for k in alt) and any(schluessel(z.key()) not in alt for z in pz):
+        nur_kraftstoff = daten.hat_kraftstoff and len(alt) > 1 and alt[0] in vorher  # früher nur Kraftstoffbetrag
+        if alt and (all(k in vorher for k in alt) or nur_kraftstoff) and any(schluessel(z.key()) not in alt for z in pz):
             ergebnis.duplikate += 1
             hinweise.append(f"{seite.name}: steht schon mit einzelnen Positionen in der Datei (früherer Import) – "
                             f"übersprungen ({', '.join(_zeile_text(z) for z in _einzelpositionen(daten))})")

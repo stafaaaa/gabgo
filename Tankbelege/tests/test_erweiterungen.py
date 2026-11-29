@@ -1196,3 +1196,22 @@ def _alle_widgets(w):
     for c in w.winfo_children():
         yield c
         yield from _alle_widgets(c)
+
+
+def test_mwst_betrag_im_bruttobetrag_ist_keine_endsumme(fz):
+    d = parse("Diesel 40,00 l 70,00\n1,750 €/l\nMwSt.-Betrag (im Bruttobetrag enthalten) 11,18\nZu zahlen 70,00", fz)
+    assert d.summe == 70.0
+
+
+def test_erdgas_betrag_gleich_teilsumme_wird_gezaehlt(fz):
+    d = parse("Super E10 30,00 l 52,50\n1,750 €/l\nErdgas H\n10,00 kg\n52,50\nGesamtbetrag 105,00\n"
+              "Betrag Super E10 52,50", fz)
+    assert ("Erdgas", 52.5) in d.posten and d.summe == 105.0
+
+
+def test_frueher_nur_kraftstoffbetrag_wird_nicht_doppelt_gebucht(tmp_path):
+    ziel = tmp_path / "z.xlsx"
+    ExcelVorlage(VORLAGE).speichern(ziel, [Zeile("545E", date(2026, 1, 20), 56.37, 101.41, 11836)])
+    _pdf(tmp_path / "B", "a.pdf", "Super 56,37 l 101,41\n1,799 €/l\nGlanzwäsche 11,49\nSumme 112,90" + FUSS)
+    erg = verarbeiten(VORLAGE, tmp_path / "B", ziel)
+    assert erg.zeilen == [] and erg.duplikate == 1 and len(_eintragungen(ziel)) == 1
