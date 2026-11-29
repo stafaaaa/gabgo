@@ -335,10 +335,12 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
         for z in pz:
             if _unvollstaendig(z):
                 continue
-            n = next((n for n, k, _ in excel.eintrag_zeilen
-                      if n not in ergaenzen and _ohne_endziffer_gleich(k, z.key(), z.zusatz)), None)
+            belegt = set(ziele.values())  # zwei gleich teure Posten eines Belegs: je eine eigene Zeile
+            n = next((n for n, k, _ in excel.eintrag_zeilen if n not in ergaenzen and (n, None) not in belegt
+                      and _ohne_endziffer_gleich(k, z.key(), z.zusatz)), None)
             i = None if n is not None else \
-                next((i for i, alt in enumerate(neue) if _ohne_endziffer_gleich(alt.key(), z.key(), z.zusatz)), None)
+                next((i for i, alt in enumerate(neue) if (None, i) not in belegt
+                      and _ohne_endziffer_gleich(alt.key(), z.key(), z.zusatz)), None)
             if n is not None or i is not None:
                 ziele[id(z)] = (n, i)
         offen = [z for z in pz if not _unvollstaendig(z) and schluessel(z.key()) not in gesehen
@@ -370,7 +372,7 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
                 hinweise.append(f"{seite.name}: Preis nicht erkannt, gleicher Eintrag mit Preis steht schon in "
                                 f"der Datei – als Duplikat übersprungen, bitte prüfen ({_zeile_text(z)})")
                 continue
-            if schluessel(z.key()) in gesehen:
+            if schluessel(z.key()) in gesehen and not (z.zusatz and id(z) in ziele):
                 ergebnis.duplikate += 1
                 wo = fundort.get(schluessel(z.key()))
                 wo = "in diesem Stapel" if not wo else f"in {ort_text(wo)}" if wo[0] != SHEET_EINTRAG or not z.datum \
