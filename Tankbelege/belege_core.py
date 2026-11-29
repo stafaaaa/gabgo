@@ -47,6 +47,8 @@ POSTEN_ARTEN = [
                            r"leuchtmittel", re.I)),
 ]
 KEIN_POSTEN = re.compile(r"rabatt|gutschein|bonus|payback|punkte|storno|mwst|\bust\b|netto|steuer|pfand", re.I)
+ABZUG_WORDS = re.compile(r"rabatt|nachlass|gutschein|bonus|ersparnis|pfand|discount", re.I)
+"""Zeilen, die den Endbetrag gegenüber Liter x Literpreis bzw. den Posten verändern."""
 TOTAL_WORDS = re.compile(r"\bsumme\b|gesamt|zu zahlen|\bbetrag\b|\btotal\b", re.I)
 NETTO_WORDS = re.compile(r"netto|\bnet\b|^(?!.*\b(?:(?:inkl|incl)\w*\.?\s*(?:\d+(?:[.,]\d+)?\s*%\s*)?(?:mwst|ust|steuer|vat)|brutto\b))"
                          r"(?=.*(?:mwst|\bust\b|steuer|\bvat\b))", re.I)
@@ -54,7 +56,7 @@ NETTO_WORDS = re.compile(r"netto|\bnet\b|^(?!.*\b(?:(?:inkl|incl)\w*\.?\s*(?:\d+
 KM_WORDS = re.compile(r"kilometer\s*-?\s*stand|km\s*[-.]?\s*stand|kilometer|\bkm\s*[:=]", re.I)
 PLATE_WORDS = re.compile(r"kennz|kfz|fahrzeug|\bkz\b", re.I)
 PLATE_ANYWHERE = re.compile(
-    r"\b[GC6][EF€]\s*[-.\s]\s*[EL][LEI1|][O0o]?\s*[-.\s]?\s*([1-9IlSBZ|][0-9OoIlSBZ|]{0,3}[ ]?[A-Z€£0-9]?)\b"
+    r"\b[GC6][EF€]\s*[-.\s]\s*[EL][LEI1|][O0o]?\s*[-.\s]?\s*([1-9IlSBZ|][0-9OoIlSBZ|]{0,3}[ \t]?[A-Z€£0-9]?)\b"
 )
 UNIT_PRICE = re.compile(
     r"(\d[.,]\d{3})\s*(?:€|EUR|E|e|«|&|£)?\s*/\s*(?:liter|ltr|kg|l\b|[1\]|i](?![\d.,]))", re.I
@@ -444,6 +446,7 @@ def parse_text(text: str, fahrzeuge: FahrzeugListe) -> BelegDaten:
                 daten.summe = vals[-1]
                 break
 
+    abzug = any(ABZUG_WORDS.search(l) and amounts(l) for l in lines)
     if daten.menge is not None:
         all_amounts = [a for l in lines for a in amounts(l)]
         price = None
@@ -457,7 +460,9 @@ def parse_text(text: str, fahrzeuge: FahrzeugListe) -> BelegDaten:
                     if vals:
                         price = vals[-1]
                         calc = round(daten.menge * unit_price, 2) if unit_price else None
-                        if calc and _eine_ziffer_anders(price, calc):  # z. B. 56,30 statt 66,30 gelesen
+                        passt_summe = daten.summe is not None and abs(
+                            daten.summe - (daten.waesche_preis or 0) - sum(p for _, p in daten.posten) - price) <= 0.02
+                        if calc and not abzug and not passt_summe and _eine_ziffer_anders(price, calc):  # z. B. 56,30 statt 66,30 gelesen
                             daten.hinweise.append(f"OCR-Korrektur Kraftstoffpreis {_fmt(price)} -> {_fmt(calc)} "
                                                   f"(Liter x Literpreis)")
                             price = calc
@@ -470,7 +475,7 @@ def parse_text(text: str, fahrzeuge: FahrzeugListe) -> BelegDaten:
             price = round(daten.menge * unit_price, 2)
             daten.hinweise.append("Kraftstoffpreis aus Liter x Literpreis berechnet")
             daten.preis_berechnet = True
-        if unit_price and price and abs(daten.menge * unit_price - price) > 0.02:
+        if unit_price and price and not abzug and abs(daten.menge * unit_price - price) > 0.02:
             q = round(price / unit_price, 2)  # Literzahl verlesen, z. B. 51,71 statt 61,71
             if abs(q * unit_price - price) <= 0.01 and (_eine_ziffer_anders(daten.menge, q)
                                                        or f"{q:.2f}".endswith(f"{daten.menge:.2f}")):
@@ -488,7 +493,8 @@ def parse_text(text: str, fahrzeuge: FahrzeugListe) -> BelegDaten:
             if 1 <= value <= 3_000_000:
                 daten.kilometerstand = value
                 break
-    _summe_abgleichen(daten, unit_price)
+    if not abzug:
+        _summe_abgleichen(daten, unit_price)
     return daten
 
 
@@ -996,7 +1002,9 @@ def _ki_mit_ocr_ergaenzen(llm: BelegDaten, seite: BelegSeite, fahrzeuge: Fahrzeu
     """KI-Ergebnis aus dem Seitenbild gilt; nur Felder, die die KI nicht gelesen hat, kommen aus der OCR."""
     fehlt = [n for n in ("fahrzeug", "datum", "kilometerstand", "summe") if getattr(llm, n) is None]
     kraftstoff_fehlt = llm.menge is None
-    if not fehlt and not kraftstoff_fehlt:
+    rest = llm.rest()
+    posten_fehlen = rest is not None and rest > 0.02
+    if not fehlt and not kraftstoff_fehlt and not posten_fehlen:
         return llm
     try:
         ocr = parse_text(seite.text, fahrzeuge) if seite.text is not None else \
@@ -1008,16 +1016,40 @@ def _ki_mit_ocr_ergaenzen(llm: BelegDaten, seite: BelegSeite, fahrzeuge: Fahrzeu
         setattr(llm, n, getattr(ocr, n))
     llm.tankkarte = llm.tankkarte or ocr.tankkarte
     if kraftstoff_fehlt and ocr.menge is not None:
-        llm.menge, llm.einheit, llm.kraftstoff_preis = ocr.menge, ocr.einheit, ocr.kraftstoff_preis
-        llm.preis_abgeleitet, llm.preis_berechnet = ocr.preis_abgeleitet, ocr.preis_berechnet
+        llm.menge, llm.einheit = ocr.menge, ocr.einheit
+        if llm.kraftstoff_preis is None:
+            llm.kraftstoff_preis = ocr.kraftstoff_preis
+            llm.preis_abgeleitet, llm.preis_berechnet = ocr.preis_abgeleitet, ocr.preis_berechnet
         ergaenzt.append("menge")
         rest = llm.rest()
         if rest is not None and rest < -0.02 and llm.preis_abgeleitet and llm.kraftstoff_preis is not None \
                 and llm.kraftstoff_preis + rest > 0:  # aus der Summe abgeleitet, enthielt die KI-Posten noch
             llm.kraftstoff_preis = round(llm.kraftstoff_preis + rest, 2)
+    _fehlende_posten_ergaenzen(llm, ocr, ergaenzt)
     if ergaenzt:
         llm.hinweise.append("KI (Seitenbild), aus OCR ergänzt: " + ", ".join(ergaenzt))
     return llm
+
+
+def _fehlende_posten_ergaenzen(llm: BelegDaten, ocr: BelegDaten, ergaenzt: list[str]) -> None:
+    """Bleibt nach den KI-Positionen ein Restbetrag, kommen OCR-Positionen dazu, die die KI nicht hat und
+    die zusammen genau diesen Rest ergeben (z. B. übersehenes Erdgas)."""
+    rest = llm.rest()
+    if rest is None or rest <= 0.02:
+        return
+    arten = {a for a, _ in llm.posten}
+    neu = [(a, p) for a, p in ocr.posten if a not in arten]
+    waesche = ocr.waesche_preis if ocr.hat_waesche and not llm.hat_waesche else None
+    if abs(sum(p for _, p in neu) + (waesche or 0) - rest) > 0.02:
+        return
+    if neu:
+        llm.posten = tuple(llm.posten) + tuple(neu)
+        if any(a == ERDGAS for a, _ in neu) and llm.gas_menge is None:
+            llm.gas_menge = ocr.gas_menge
+        ergaenzt.append("Posten " + ", ".join(a for a, _ in neu))
+    if waesche is not None:
+        llm.waesche_preis = waesche
+        ergaenzt.append(WAESCHE)
 
 
 def auswerten(seite: BelegSeite, fahrzeuge: FahrzeugListe, lang: str, ki=None,
@@ -1032,12 +1064,15 @@ def auswerten(seite: BelegSeite, fahrzeuge: FahrzeugListe, lang: str, ki=None,
             llm = ki_anbieter.frage_ki(ki, seite.text, bild, fahrzeuge)
         except (urllib.error.URLError, OSError, ValueError, KeyError, IndexError, TypeError) as exc:
             log(f"{seite.name}: KI mit Seitenbild fehlgeschlagen ({exc}) – werte OCR aus")
-            daten, _ = _ocr_auswerten(seite, fahrzeuge, lang)
-            daten.hinweise.append(f"KI ({ki.beschreibung()}) nicht erreichbar/fehlerhaft: {exc}")
-            return daten
-        if llm.menge is not None or llm.hat_waesche or llm.posten:
+            if seite.text is not None or not re.match(r"HTTP 4(?!0[13]|08|29)\d\d", str(exc)):
+                daten, _ = _ocr_auswerten(seite, fahrzeuge, lang)
+                daten.hinweise.append(f"KI ({ki.beschreibung()}) nicht erreichbar/fehlerhaft: {exc}")
+                return daten
+            llm = None  # Bild abgelehnt, Scan ohne Textschicht: KI unten mit dem OCR-Text fragen
+        if llm is not None and (llm.menge is not None or llm.hat_waesche or llm.posten):
             return _ki_mit_ocr_ergaenzen(llm, seite, fahrzeuge, lang)
-        log(f"{seite.name}: KI hat keine Position erkannt – werte OCR aus")
+        if llm is not None:
+            log(f"{seite.name}: KI hat keine Position erkannt – werte OCR aus")
         bild = None
     daten, texts = _ocr_auswerten(seite, fahrzeuge, lang)
     rest = daten.rest()

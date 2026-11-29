@@ -1576,3 +1576,64 @@ def test_literzahl_aus_betrag_und_literpreis_korrigiert(fz):
 def test_kennzeichen_direkt_hinter_dem_wort_und_zapfpunkt_liter(fz):
     d = bc.parse_text("*000003 Diesel\n*Zp 03 75,65 1\nKFZ-KennzeichenGE EL 1031\n29.05.2026", fz)
     assert d.fahrzeug.endziffer == 1031 and d.menge == 75.65
+
+
+def test_rabattierter_kraftstoffbetrag_passend_zur_endsumme_bleibt(fz):
+    d = parse("*SUPER\n1,849 EUR/Liter\n40,00 Liter\nSuper 72,96\nTOTAL 72,96 EUR", fz)
+    assert liter(d) == [(40.0, 72.96)]
+
+
+def test_rabatt_aendert_literzahl_nicht(fz):
+    d = parse("*SUPER\n1,800 EUR/Liter\n45,00 Liter\nSuper 72,00\nRabatt 9,00\nTOTAL 72,00 EUR", fz)
+    assert d.menge == 45.0 and d.kraftstoff_preis == 72.0
+
+
+def test_pfand_wird_nicht_dem_waschpreis_zugeschlagen(fz):
+    d = parse("*SUPER\n1,800 EUR/Liter\n10,00 Liter\nSuper 18,00\nWäsche 16,90\nPfand 0,08\nTOTAL 34,98 EUR", fz)
+    assert d.waesche_preis == 16.90
+
+
+def test_kennzeichen_mit_tabulator_vor_dem_buchstaben(fz):
+    d = bc.parse_text("Kennzeichen\nGE EL 654\tE\n08.05.2026", fz)
+    assert str(d.fahrzeug.endziffer) == "654E" and "".join(d.kennzeichen_roh.split()) == "654E"
+
+
+def _ki_seite(tmp_path, text, antwort, monkeypatch):
+    _pdf(tmp_path, "s.pdf", text)
+    seite = next(bc.iter_belege(tmp_path))
+    monkeypatch.setattr(ki_anbieter, "frage_ki", lambda ki, t, bild, f, **k: bc._from_llm(antwort, f))
+    return seite
+
+
+def test_ki_uebersieht_erdgas_ocr_ergaenzt_position(tmp_path, fz, monkeypatch):
+    seite = _ki_seite(tmp_path, "Super 4,06 L 8,03\nErdgas 21,61 kg 34,99\nSumme 43,02\nKennzeichen GE EL 1245\n"
+                      "22.05.2026\nKilometerstand 53909", {
+                          "kennzeichen": "GE EL 1245", "datum": "22.05.2026", "menge": 4.06, "einheit": "l",
+                          "kraftstoff_preis": 8.03, "summe": 43.02, "kilometerstand": 53909}, monkeypatch)
+    d = bc.auswerten(seite, fz, "deu", ki_anbieter.KiEinstellung("openrouter", "", "k"))
+    assert liter(d) == [(4.06, 8.03), (21.61, 34.99)]
+
+
+def test_ocr_menge_ueberschreibt_ki_kraftstoffpreis_nicht(tmp_path, fz, monkeypatch):
+    seite = _ki_seite(tmp_path, "Super 4,06 L 43,02\nSumme 43,02\nKennzeichen GE EL 1245\n22.05.2026", {
+        "kennzeichen": "GE EL 1245", "datum": "22.05.2026", "kraftstoff_preis": 8.03, "summe": 43.02,
+        "posten": [{"art": "Erdgas", "preis": 34.99, "menge": 21.61}], "kilometerstand": 53909}, monkeypatch)
+    d = bc.auswerten(seite, fz, "deu", ki_anbieter.KiEinstellung("openrouter", "", "k"))
+    assert d.menge == 4.06 and d.kraftstoff_preis == 8.03
+
+
+def test_bild_abgelehnt_scan_ohne_textschicht_fragt_ki_mit_ocr_text(fz, monkeypatch):
+    from PIL import Image
+    seite = bc.BelegSeite(Path("scan.png"), 1, image=Image.new("RGB", (50, 50), "white"))
+    gefragt = []
+
+    def frage(ki, text, bild, f, **k):
+        gefragt.append((text, bild is not None))
+        if bild is not None:
+            raise ValueError("HTTP 400: image not supported")
+        return bc._from_llm({"kennzeichen": "GE EL 1245", "datum": "22.05.2026", "menge": 4.06, "einheit": "l",
+                             "kraftstoff_preis": 8.03, "summe": 8.03, "kilometerstand": 53909}, f)
+    monkeypatch.setattr(ki_anbieter, "frage_ki", frage)
+    monkeypatch.setattr(bc, "_ocr_auswerten", lambda s, f, l: (bc.BelegDaten(), ["Super 4,06 L 8,03"]))
+    d = bc.auswerten(seite, fz, "deu", ki_anbieter.KiEinstellung("openrouter", "", "k"))
+    assert gefragt == [(None, True), ("Super 4,06 L 8,03", False)] and d.kraftstoff_preis == 8.03
