@@ -54,11 +54,13 @@ NETTO_WORDS = re.compile(r"netto|\bnet\b|^(?!.*\b(?:(?:inkl|incl)\w*\.?\s*(?:\d+
 KM_WORDS = re.compile(r"kilometer\s*-?\s*stand|km\s*[-.]?\s*stand|kilometer|\bkm\s*[:=]", re.I)
 PLATE_WORDS = re.compile(r"kennz|kfz|fahrzeug|\bkz\b", re.I)
 PLATE_ANYWHERE = re.compile(
-    r"\b[GC6][EF€]\s*[-.\s]\s*[EL][LEI1|]\s*[-.\s]?\s*([0-9OoIlSBZ|]{1,4}\s?[A-Z€£0-9]?)\b"
+    r"\b[GC6][EF€]\s*[-.\s]\s*[EL][LEI1|][O0o]?\s*[-.\s]?\s*([1-9IlSBZ|][0-9OoIlSBZ|]{0,3}[ ]?[A-Z€£0-9]?)\b"
 )
 UNIT_PRICE = re.compile(
-    r"(\d[.,]\d{3})\s*(?:€|EUR|E|e|«|&|£)?\s*/\s*(?:l\b|liter|ltr|kg)", re.I
+    r"(\d[.,]\d{3})\s*(?:€|EUR|E|e|«|&|£)?\s*/\s*(?:liter|ltr|kg|l\b|[1\]|i](?![\d.,]))", re.I
 )
+# Literangabe mit verlesenem "l" ("33,67 i", "33,67 |") – nur in einer Zeile mit Literpreis
+QTY_OCR = re.compile(r"(?<![\d.,])(\d{1,3}[.,]\d{2})\s*[il1|\]](?![\d.,])")
 QTY = re.compile(r"(?<![\d.,])(\d{1,3}[.,]\d{2,3})\s*(liter|ltr|l|kg)\b", re.I)
 DATE = re.compile(r"(?<!\d)(\d{1,2})\s?[./-]\s?(\d{1,2})\s?[./-]\s?(\d{4}|\d{2})(?!\d)")
 # Schrägstrich als "1", "l", "|" gelesen ("17109126 10:12"): nur vor einer Uhrzeit oder nach "Datum"
@@ -124,8 +126,11 @@ class FahrzeugListe:
         self.neue: list[Fahrzeug] = []
         self.keys: dict[str, Fahrzeug] = {}
         for f in fahrzeuge:
-            self.keys.setdefault(self._norm(f.endziffer), f)
+            if f.endziffer not in (None, "", 0, "0"):  # leere Zeile "0" der Liste ist kein Fahrzeug
+                self.keys.setdefault(self._norm(f.endziffer), f)
         for f in fahrzeuge:
+            if f.endziffer in (None, "", 0, "0"):
+                continue
             tail = str(f.kennzeichen or "").split()
             if tail:
                 self.keys.setdefault(self._norm(tail[-1]), f)
@@ -390,7 +395,13 @@ def parse_text(text: str, fahrzeuge: FahrzeugListe) -> BelegDaten:
     gas_zeilen = _gas_zeilen(fuel_lines)
     mengen = []  # (Menge, Einheit, Gas?)
     for i, line in enumerate(fuel_lines):
-        if WASH_WORDS.search(line) or UNIT_PRICE.search(line) and not QTY.search(line):
+        ocr_l = UNIT_PRICE.search(line) and not QTY.search(line) and QTY_OCR.search(UNIT_PRICE.sub("", line))
+        if WASH_WORDS.search(line) or UNIT_PRICE.search(line) and not QTY.search(line) and not ocr_l:
+            continue
+        if ocr_l:
+            value = to_float(ocr_l.group(1))
+            if 0.3 <= value <= 1500:
+                mengen.append((value, "l", i in gas_zeilen))
             continue
         for m in QTY.finditer(line):
             value = to_float(m.group(1))
@@ -443,6 +454,11 @@ def parse_text(text: str, fahrzeuge: FahrzeugListe) -> BelegDaten:
                     vals = [v for v in amounts(line) if v != daten.menge]
                     if vals:
                         price = vals[-1]
+                        calc = round(daten.menge * unit_price, 2) if unit_price else None
+                        if calc and _eine_ziffer_anders(price, calc):  # z. B. 56,30 statt 66,30 gelesen
+                            daten.hinweise.append(f"OCR-Korrektur Kraftstoffpreis {_fmt(price)} -> {_fmt(calc)} "
+                                                  f"(Liter x Literpreis)")
+                            price = calc
                         break
         if price is None and daten.summe is not None:
             price = round(daten.summe - (daten.waesche_preis or 0) - sum(p for _, p in daten.posten), 2)
@@ -464,7 +480,41 @@ def parse_text(text: str, fahrzeuge: FahrzeugListe) -> BelegDaten:
             if 1 <= value <= 3_000_000:
                 daten.kilometerstand = value
                 break
+    _summe_abgleichen(daten, unit_price)
     return daten
+
+
+def _eine_ziffer_anders(a: float, b: float) -> bool:
+    """Typischer OCR-Lesefehler: die Beträge unterscheiden sich in genau einer Ziffer (5/6, 6/9, 3/8 …)."""
+    x, y = f"{a:.2f}", f"{b:.2f}"
+    return len(x) == len(y) and sum(c != d for c, d in zip(x, y)) == 1
+
+
+def _summe_abgleichen(daten: BelegDaten, unit_price: float | None) -> None:
+    """Passt genau ein Betrag mit einer verlesenen Nachkommaziffer nicht zur Endsumme, wird er korrigiert."""
+    rest = daten.rest()
+    if rest is None or not 0.005 < abs(rest) < 1 or daten.preis_abgeleitet:  # nur verlesene Cent/Zehntel
+        return
+    kandidaten = []
+    if daten.hat_waesche:
+        kandidaten.append(("waesche", WAESCHE, daten.waesche_preis))
+    kandidaten += [("posten", art, p) for art, p in daten.posten]
+    bestaetigt = unit_price and daten.menge and daten.kraftstoff_preis is not None and \
+        abs(daten.menge * unit_price - daten.kraftstoff_preis) <= 0.02
+    if daten.kraftstoff_preis is not None and not bestaetigt:
+        kandidaten.append(("kraftstoff", "Kraftstoff", daten.kraftstoff_preis))
+    passend = [k for k in kandidaten if round(k[2] + rest, 2) > 0 and _eine_ziffer_anders(k[2], round(k[2] + rest, 2))]
+    if len(passend) != 1:
+        return
+    feld, art, alt = passend[0]
+    neu = round(alt + rest, 2)
+    if feld == "waesche":
+        daten.waesche_preis = neu
+    elif feld == "kraftstoff":
+        daten.kraftstoff_preis = neu
+    else:
+        daten.posten = tuple((a, neu if a == art else p) for a, p in daten.posten)
+    daten.hinweise.append(f"OCR-Korrektur {art} {_fmt(alt)} -> {_fmt(neu)} (Endsumme {_fmt(daten.summe)})")
 
 
 def _gas_zeilen(fuel_lines: list[str]) -> set[int]:
@@ -534,6 +584,8 @@ def combine(results: list[BelegDaten]) -> BelegDaten:
         if len(counts) > 1 and name not in ("einheit",):
             shown = ", ".join(sorted({_fmt(v) for v in values}))
             out.hinweise.append(f"OCR unsicher bei {name}: gelesen {shown} -> {_fmt(getattr(out, name))} gewählt")
+    gas = [r.gas_menge for r in results if r.gas_menge is not None]
+    out.gas_menge = max(gas, key=lambda v: (gas.count(v), -gas.index(v))) if gas else None
     out.tankkarte = any(r.tankkarte for r in results)
     gleich = [r for r in results if r.kraftstoff_preis is not None and r.kraftstoff_preis == out.kraftstoff_preis]
     out.preis_abgeleitet = bool(gleich) and all(r.preis_abgeleitet for r in gleich)
@@ -738,10 +790,12 @@ def ki_prompt(text: str | None, fahrzeuge: FahrzeugListe, mit_bild: bool) -> str
     prompt = (
         f"Du liest {quelle}. Antworte NUR mit JSON mit den Schlüsseln "
         '"kennzeichen" (z. B. "GE EL 545E"), "datum" (TT.MM.JJJJ), "menge" (getankte Liter oder kg als Zahl, '
-        'auch Gas wie CNG/LPG; stehen Sprit und Erdgas auf dem Beleg, nur die Sprit-Menge und Erdgas als posten), "einheit" ("l" oder "kg"), "kraftstoff_preis" (Euro-Betrag nur für Kraftstoff), '
-        '"waesche_preis" (Euro-Betrag für Autowäsche, sonst null), '
+        'auch Gas wie CNG/LPG; stehen Sprit und Erdgas auf dem Beleg, nur die Sprit-Menge und Erdgas als posten), "einheit" ("l" oder "kg"), '
+        '"kraftstoff_preis" (Einzelbetrag der Kraftstoff-Position in Euro, nie die Endsumme), '
+        '"waesche_preis" (Einzelbetrag für Autowäsche/Pflege, sonst null), '
         f'"posten" (Liste weiterer bezahlter Fahrzeug-Positionen als {{"art": eine von {", ".join(POSTEN_NAMEN)}, '
-        '"preis": Euro-Betrag}, sonst []), "summe" (Gesamtbetrag), "kilometerstand" (ganze Zahl oder null), '
+        '"preis": Einzelbetrag in Euro, bei Erdgas zusätzlich "menge": kg als Zahl}, sonst []), '
+        '"summe" (Gesamtbetrag), "kilometerstand" (ganze Zahl ohne führende Nullen oder null), '
         '"tankkarte" (true, wenn mit einer Tankkarte wie DKV, UTA, Shell Card, Aral Card bezahlt wurde, sonst false). '
         "Unbekannte Werte als null, keine 0-Beträge erfinden. "
         f"Bekannte Kennzeichen-Endziffern: {endziffern}."
@@ -750,8 +804,12 @@ def ki_prompt(text: str | None, fahrzeuge: FahrzeugListe, mit_bild: bool) -> str
         prompt += (' Zusätzlich "positionen": Objekt mit der Fundstelle jedes gelesenen Werts im Bild, Schlüssel '
                    'wie oben (kennzeichen, datum, menge, kraftstoff_preis, waesche_preis, kilometerstand), Wert '
                    '[x0, y0, x1, y1] als Anteil 0 bis 1 von Bildbreite und -höhe; unbekannte weglassen.')
+    if mit_bild:
+        prompt += (" Lies jeden Wert direkt aus dem Bild. Jede Position hat ihren eigenen Betrag in ihrer Zeile; "
+                   "Mengen, Literpreise und Beträge nicht vertauschen und nichts aus anderen Zeilen berechnen.")
     if text:
-        prompt += f"\n\nOCR-Text (kann Fehler enthalten):\n{text}"
+        prompt += (f"\n\nOCR-Text (nur Hilfe, kann Fehler und vertauschte Zeilen enthalten):\n{text}" if mit_bild
+                   else f"\n\nOCR-Text (kann Fehler enthalten):\n{text}")
     return prompt
 
 
@@ -796,6 +854,8 @@ def _from_llm(data: dict, fahrzeuge: FahrzeugListe) -> BelegDaten:
             (a for a in POSTEN_NAMEN if a.lower() == str(p.get("art", "")).strip().lower()), None)
         if not preis or preis <= 0 or art is None:
             continue
+        if art == ERDGAS and _num(p.get("menge")):
+            out.gas_menge = round((out.gas_menge or 0) + _num(p.get("menge")), 3)
         if art == WAESCHE:
             out.waesche_preis = round((out.waesche_preis or 0) + preis, 2)
         else:
@@ -844,23 +904,124 @@ def seitenbild(seite: BelegSeite) -> Image.Image | None:
         return None
 
 
+def _sicher(d: BelegDaten) -> bool:
+    rest = d.rest()
+    return (not d.fehlende_pflichtfelder() and (d.kilometerstand is not None or d.tankkarte)
+            and rest is not None and abs(rest) <= 0.02 and not d.preis_berechnet
+            and not any(h.startswith(("OCR unsicher", "unsichere Zuordnung")) for h in d.hinweise))
+
+
+def _scan_bild(seite: BelegSeite) -> Image.Image | None:
+    """Bild einer PDF-Seite mit Textschicht, wenn die Seite ein Scan ist (eingebettetes Bild)."""
+    if seite.datei.suffix.lower() != ".pdf":
+        return None
+    try:
+        with pymupdf.open(seite.datei) as doc:
+            page = doc[seite.seite - 1]
+            return _page_image(doc, page) if page.get_images() else None
+    except Exception:
+        return None
+
+
+GELD_FELDER = ("menge", "einheit", "kraftstoff_preis", "waesche_preis", "posten", "summe", "gas_menge")
+
+
+def _mit_textschicht(schicht: BelegDaten, results: list[BelegDaten]) -> BelegDaten:
+    """Textschicht und Tesseract zusammenführen: Beträge aus einem Durchlauf, dessen Positionen die Endsumme
+    ergeben; Kennzeichen, Datum und km bevorzugt aus der Textschicht."""
+    alle = [schicht] + results
+    daten = combine(alle)
+    stimmig = [r for r in alle if r.summe is not None and abs(r.rest() or 0) <= 0.02 and not r.preis_berechnet
+               and (r.menge is not None or r.hat_waesche or r.posten)]
+    if stimmig and abs(daten.rest() if daten.rest() is not None else 1) > 0.02:
+        r = stimmig[0]
+        for n in GELD_FELDER:
+            setattr(daten, n, getattr(r, n))
+        daten.preis_abgeleitet, daten.preis_berechnet = r.preis_abgeleitet, r.preis_berechnet
+        daten.hinweise = [h for h in daten.hinweise if not h.startswith(("Kraftstoffpreis", *(
+            f"OCR unsicher bei {n}:" for n in GELD_FELDER)))]
+        daten.hinweise += [h for h in r.hinweise if h.startswith("OCR-Korrektur") and h not in daten.hinweise]
+    for n in ("fahrzeug", "datum", "kilometerstand"):
+        if getattr(schicht, n) is not None:
+            setattr(daten, n, getattr(schicht, n))
+            daten.hinweise = [h for h in daten.hinweise if not h.startswith(f"OCR unsicher bei {n}:")]
+    if schicht.fahrzeug is not None and any(
+            r.fahrzeug is schicht.fahrzeug and not any(h.startswith("unsichere Zuordnung") for h in r.hinweise)
+            for r in results):
+        daten.hinweise = [h for h in daten.hinweise if not h.startswith("unsichere Zuordnung")]
+    return daten
+
+
+def _ocr_auswerten(seite: BelegSeite, fahrzeuge: FahrzeugListe, lang: str) -> tuple[BelegDaten, list[str]]:
+    if seite.text is None:
+        results, texts = ocr_image(seite.image, fahrzeuge, lang)
+        return combine(results), texts
+    daten = parse_text(seite.text, fahrzeuge)
+    if _sicher(daten):
+        return daten, [seite.text]
+    scan = _scan_bild(seite)  # Textschicht des Scanners unvollständig: Seitenbild zusätzlich mit Tesseract lesen
+    if scan is None:
+        return daten, [seite.text]
+    try:
+        results, texts = ocr_image(scan, fahrzeuge, lang)
+    except Exception:
+        return daten, [seite.text]
+    return _mit_textschicht(daten, results), [seite.text] + texts
+
+
+def _ki_mit_ocr_ergaenzen(llm: BelegDaten, seite: BelegSeite, fahrzeuge: FahrzeugListe, lang: str) -> BelegDaten:
+    """KI-Ergebnis aus dem Seitenbild gilt; nur Felder, die die KI nicht gelesen hat, kommen aus der OCR."""
+    fehlt = [n for n in ("fahrzeug", "datum", "kilometerstand", "summe") if getattr(llm, n) is None]
+    kraftstoff_fehlt = llm.menge is None
+    if not fehlt and not kraftstoff_fehlt:
+        return llm
+    try:
+        ocr = parse_text(seite.text, fahrzeuge) if seite.text is not None else \
+            _ocr_auswerten(seite, fahrzeuge, lang)[0]
+    except Exception:
+        return llm
+    ergaenzt = [n for n in fehlt if getattr(ocr, n) is not None]
+    for n in ergaenzt:
+        setattr(llm, n, getattr(ocr, n))
+    llm.tankkarte = llm.tankkarte or ocr.tankkarte
+    if kraftstoff_fehlt and ocr.menge is not None:
+        llm.menge, llm.einheit, llm.kraftstoff_preis = ocr.menge, ocr.einheit, ocr.kraftstoff_preis
+        llm.preis_abgeleitet, llm.preis_berechnet = ocr.preis_abgeleitet, ocr.preis_berechnet
+        ergaenzt.append("menge")
+        rest = llm.rest()
+        if rest is not None and rest < -0.02 and llm.preis_abgeleitet and llm.kraftstoff_preis is not None \
+                and llm.kraftstoff_preis + rest > 0:  # aus der Summe abgeleitet, enthielt die KI-Posten noch
+            llm.kraftstoff_preis = round(llm.kraftstoff_preis + rest, 2)
+    if ergaenzt:
+        llm.hinweise.append("KI (Seitenbild), aus OCR ergänzt: " + ", ".join(ergaenzt))
+    return llm
+
+
 def auswerten(seite: BelegSeite, fahrzeuge: FahrzeugListe, lang: str, ki=None,
               log=lambda msg: None) -> BelegDaten:
     """ki: None/False = nur OCR, True = Ollama (Standard), sonst ki_anbieter.KiEinstellung."""
     import ki_anbieter
-    if seite.text is not None:
-        texts = [seite.text]
-        daten = parse_text(seite.text, fahrzeuge)
-    else:
-        results, texts = ocr_image(seite.image, fahrzeuge, lang)
-        daten = combine(results)
     ki = ki_anbieter.KiEinstellung.aus_wert(ki)
+    bild = seitenbild(seite) if ki.aktiv and ki.bild else None
+    if bild is not None:  # Seitenbild ist Hauptinput, OCR nur Zusatz/Fallback
+        log(f"{seite.name}: frage {ki.beschreibung()} mit Seitenbild ...")
+        try:
+            llm = ki_anbieter.frage_ki(ki, seite.text, bild, fahrzeuge)
+        except (urllib.error.URLError, OSError, ValueError, KeyError, IndexError, TypeError) as exc:
+            log(f"{seite.name}: KI mit Seitenbild fehlgeschlagen ({exc}) – werte OCR aus")
+            daten, _ = _ocr_auswerten(seite, fahrzeuge, lang)
+            daten.hinweise.append(f"KI ({ki.beschreibung()}) nicht erreichbar/fehlerhaft: {exc}")
+            return daten
+        if llm.menge is not None or llm.hat_waesche or llm.posten:
+            return _ki_mit_ocr_ergaenzen(llm, seite, fahrzeuge, lang)
+        log(f"{seite.name}: KI hat keine Position erkannt – werte OCR aus")
+        bild = None
+    daten, texts = _ocr_auswerten(seite, fahrzeuge, lang)
     rest = daten.rest()
     unklar = (daten.fehlende_pflichtfelder() or (daten.kilometerstand is None and not daten.tankkarte)
               or (rest is not None and abs(rest) > 0.02)
               or any(h.startswith("OCR unsicher") for h in daten.hinweise))
     if ki.aktiv and unklar:
-        bild = seitenbild(seite) if ki.bild else None
         log(f"{seite.name}: frage {ki.beschreibung()}{' mit Seitenbild' if bild is not None else ''} ...")
         try:
             llm = ki_anbieter.frage_ki(ki, max(texts, key=len), bild, fahrzeuge)

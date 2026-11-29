@@ -1538,3 +1538,31 @@ def test_formelverschiebung_nur_eigenes_blatt_und_nur_formeln():
     xml = _spalten_verschieben('<c r="B3"><f t="shared" si="0"/><v>1</v></c>'
                                '<c r="J3" t="inlineStr"><is><t>H3</t></is></c><c r="K3"><f>H3</f></c>', 8)
     assert "<t>H3</t>" in xml and "<f>I3</f>" in xml
+
+
+def test_kennzeichen_mit_ocr_rest_und_ohne_null_fahrzeug(fz):
+    d = bc.parse_text("KFZ-Kennzeichen\nGE ELO\n1245\n22/05/2026\nSuper 4,06 Liter 1,979 €/Liter 8,03\nSumme 8,03", fz)
+    assert d.fahrzeug.endziffer == 1245 and not any(h.startswith("unsichere") for h in d.hinweise)
+
+
+def test_verlesene_ziffern_mit_literpreis_und_endsumme_korrigiert(fz):
+    d = bc.parse_text("Kennzeichen GE EL 654E\n08.05.2026\n*000004 Super FuslSave 35 56,30 EUR # *\n"
+              "*/p 05 33,67 | 1,969 EUR/] Rx\n330161 Premium Wäsche 16,96 EUR +\nBetrag = 83,29 EUR\n"
+              "Kilometerstand 00006800", fz)
+    assert liter(d) == [(33.67, 66.30), ("Wäsche", 16.99)] and d.kilometerstand == 6800 and d.rest() == 0
+
+
+def test_gasmenge_bleibt_bei_mehreren_ocr_laeufen():
+    a, b = bc.BelegDaten(menge=4.06, gas_menge=21.61), bc.BelegDaten(menge=4.06, gas_menge=21.61)
+    assert bc.combine([a, b, bc.BelegDaten(menge=4.06, gas_menge=21.01)]).gas_menge == 21.61
+
+
+def test_seitenbild_ist_hauptinput_der_ki(tmp_path, fz, monkeypatch):
+    _pdf(tmp_path, "s.pdf", "Super 4,06 L 6,57\nErdgas 8,03\nKennzeichen GE EL 1245\n22.05.2026\n")
+    seite = next(bc.iter_belege(tmp_path))
+    monkeypatch.setattr(ki_anbieter, "frage_ki", lambda ki, text, bild, f, **k: bc._from_llm({
+        "kennzeichen": "GE EL 1245", "datum": "22.05.2026", "menge": 4.06, "einheit": "l", "kraftstoff_preis": 8.03,
+        "posten": [{"art": "Erdgas", "preis": 34.99, "menge": 21.61}], "summe": 43.02, "kilometerstand": 53909}, f)
+        if bild is not None else None)
+    d = bc.auswerten(seite, fz, "deu", ki_anbieter.KiEinstellung("openrouter", "", "k"))
+    assert liter(d) == [(4.06, 8.03), (21.61, 34.99)] and d.kilometerstand == 53909

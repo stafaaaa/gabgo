@@ -324,13 +324,13 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
             hinweise.append(f"{seite.name}: steht schon mit einzelnen Positionen in der Datei (früherer Import) – "
                             f"übersprungen ({', '.join(_zeile_text(z) for z in _einzelpositionen(daten))})")
             continue
-        gesamt = _gesamtzeile(daten)
-        gk = schluessel(gesamt.key()) if gesamt else None
-        ohne_ez = gesamt is not None and any(_ohne_endziffer_gleich(k, gesamt.key()) for n, k, _ in excel.eintrag_zeilen)
+        gz = _gesamtzeile(daten)
+        gk = schluessel(gz.key()) if gz else None
+        ohne_ez = gz is not None and any(_ohne_endziffer_gleich(k, gz.key()) for n, k, _ in excel.eintrag_zeilen)
         if (gk in vorher or ohne_ez) and any(schluessel(z.key()) != gk for z in pz):
             ergebnis.duplikate += 1
             hinweise.append(f"{seite.name}: steht schon als eine Zeile mit der Gesamtsumme in der Datei (früherer "
-                            f"Import) – übersprungen ({_zeile_text(gesamt)})")
+                            f"Import) – übersprungen ({_zeile_text(gz)})")
             continue
         ziele, haupt_ziel = {}, (None, None)
         for z in pz:
