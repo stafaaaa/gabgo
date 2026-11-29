@@ -124,3 +124,12 @@ def test_gemeinsames_pruef_fenster(tmp_path):
     ol.leeren()
     ol.abgleichen()
     assert ol.laden() == []  # geleerte kommen nicht von selbst wieder
+
+
+@pytest.mark.parametrize("hinweis, quelle", [
+    ("* Bitte prüfen: km unsicher (Scan_20261127 (2).pdf, Seite 1)", ("Scan_20261127 (2).pdf", 1)),
+    ("* Bitte prüfen (Handschrift): km (s1.pdf, Seite 12)", ("s1.pdf", 12)),
+    ("* Bitte prüfen: km", None),
+])
+def test_quelle_auch_mit_klammern_im_dateinamen(hinweis, quelle):
+    assert pa.PruefZeile(3, None, None, None, None, None, hinweis).quelle() == quelle

@@ -16,7 +16,7 @@ from excel_vorlage import ERSTE_DATENZEILE, SHEET_EINTRAG, ExcelVorlage, Vorlage
 
 VORSCHAU_ORDNER = "Belege_Vorschau"
 VORSCHAU_DPI = 200
-QUELLE_RE = re.compile(r"\(([^()]+?), Seite (\d+)\)\s*$")
+QUELLE_RE = re.compile(r"\(([^()]*(?:\([^()]*\)[^()]*)*), Seite (\d+)\)\s*$")
 
 
 # ------------------------------------------------------------------ Bildausschnitte
