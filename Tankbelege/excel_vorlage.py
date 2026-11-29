@@ -517,7 +517,8 @@ class ExcelVorlage:
             if z.pruefhinweis:
                 cells.append(self._pruef_cell(f"I{n}", z, strings))
             if n in later:
-                fremd = _fremde_zellen(later.pop(n))
+                eigene = {"H"} * bool(z.pdf) | {"I"} * bool(z.pruefhinweis)
+                fremd = [c for c in _fremde_zellen(later.pop(n)) if re.match(r'<c r="([A-Z]+)', c).group(1) not in eigene]
                 attrs = re.match(r"<row ([^>]*?)/?>", rows[n].group(0)).group(1)
                 attrs = " ".join(a for a in re.findall(r'[\w:]+="[^"]*"', attrs)
                                  if a.split("=")[0] not in ("r", "spans", "hidden"))
@@ -811,8 +812,8 @@ def _col_nr(col: str) -> int:
 
 
 def _fremde_zellen(row_xml: str) -> list[str]:
-    """Zellen rechts der Tabelle (ab Spalte J) – gehören nicht zur Belegtabelle."""
-    return [m.group(0) for m in CELL_RE.finditer(row_xml) if _col_nr(m.group(1)) > 9]
+    """Zellen ab Spalte H: Notizen rechts der Tabelle – und (ab der Link-Spalte) die Tabellenspalten H/I."""
+    return [m.group(0) for m in CELL_RE.finditer(row_xml) if _col_nr(m.group(1)) > 7]
 
 
 def _col_name(n: int) -> str:

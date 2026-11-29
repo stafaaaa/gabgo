@@ -1455,3 +1455,15 @@ def test_alte_datei_mit_pruefhinweis_in_h_bekommt_link_spalte(tmp_path):
     assert [r.formula for cf in ws.conditional_formatting for r in cf.rules] == [['LEFT($I3,1)="*"']]
     (gelb,) = pa.gelbe_zeilen(ziel)
     assert (gelb.blatt, gelb.zeile, gelb.liter) == ("2026-01", 4, 30.0) and gelb.hinweis.startswith("* Bitte")
+
+
+def test_notizen_in_h_und_i_unter_der_tabelle_bleiben(tmp_path):
+    ziel = tmp_path / "z.xlsx"
+    ExcelVorlage(VORLAGE).speichern(ziel, [Zeile("545E", date(2026, 1, 20), 40.0, 70.0, 11836)])
+    wb = openpyxl.load_workbook(ziel)
+    wb["2026-01"]["H8"] = "Notiz H"
+    wb["2026-01"]["I9"] = "Notiz I"
+    wb.save(ziel)
+    ExcelVorlage(ziel).speichern(ziel, [Zeile("545E", date(2026, 1, 21), 30.0, 52.5, 11900)], anhaengen=True)
+    ws = belegblatt(ziel)
+    assert ws["H8"].value == "Notiz H" and ws["I9"].value == "Notiz I" and ws["F4"].value == 52.5
