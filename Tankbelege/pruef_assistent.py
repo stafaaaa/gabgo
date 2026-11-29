@@ -515,7 +515,8 @@ class PruefFenster:
         w.attributes("-topmost", True)
         w.minsize(round(360 * faktor), round(500 * faktor))
         self.titel = tk.StringVar()
-        ttk.Label(w, textvariable=self.titel, font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=8, pady=(6, 0))
+        ttk.Label(w, textvariable=self.titel, font=("Segoe UI", 10, "bold"), wraplength=breite - 20
+                  ).pack(anchor="w", padx=8, pady=(6, 0))
         self.hinweis = ttk.Label(w, wraplength=breite - 20, foreground="#8a5a00")
         self.hinweis.pack(anchor="w", padx=8)
         self.marken_info = ttk.Label(w, wraplength=breite - 20, foreground="#b00000")
@@ -586,7 +587,8 @@ class PruefFenster:
         self.felder["datum"].set(p.datum.strftime("%d.%m.%Y") if p.datum else "")
         self.felder["liter"].set(zahl(p.liter))
         self.felder["preis"].set(zahl(p.preis))
-        self.felder["km"].set("" if p.kilometerstand is None else str(int(p.kilometerstand)))
+        km = p.kilometerstand  # kann in Excel auch Text oder eine Formel sein
+        self.felder["km"].set("" if km is None else str(int(km)) if isinstance(km, (int, float)) else str(km))
         self.bild = bild_laden(p, self.ziel, self.belege_ordner, *((eintrag.pdf, eintrag.seite) if eintrag else ()))
         gemerkt = [m for m in eintrag.marken if isinstance(m, dict)] if eintrag and eintrag.marken else None
         self.marken, self.aktiv = gemerkt or markierungen(p, self.ziel, self.bild), -1

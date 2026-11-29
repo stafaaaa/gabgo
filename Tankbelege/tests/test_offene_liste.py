@@ -171,3 +171,32 @@ def test_sperre_gegen_zweite_instanz(tmp_path):
     with ol._gesperrt(warten=0.2):
         assert sperre.exists()
     assert not sperre.exists()
+
+
+def test_alte_liste_ohne_ziele_wird_nach_leeren_nicht_wieder_aufgenommen(tmp_path):
+    z1 = tmp_path / "eins.xlsx"
+    _stapel(tmp_path, "s1", OHNE_KZ, z1)
+    roh = json.loads(ol.pfad().read_text("utf-8"))
+    ol.pfad().write_text(json.dumps(roh["offen"]), "utf-8")  # Format vor „ziele“
+    assert ol.erfasst(z1)
+    ol.leeren()
+    assert ol.erfasst(z1) and ol.laden() == []
+
+
+def test_pruef_fenster_km_als_formel(tmp_path):
+    tk = pytest.importorskip("tkinter")
+    z1 = tmp_path / "eins.xlsx"
+    _stapel(tmp_path, "s1", OHNE_KZ, z1)
+    (e,) = ol.laden()
+    e.km = "=G2+100"
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("kein Display")
+    root.withdraw()
+    try:
+        f = pa.PruefFenster(root, eintraege=[e])
+        root.update()
+        assert f.felder["km"].get() == "=G2+100"
+    finally:
+        root.destroy()

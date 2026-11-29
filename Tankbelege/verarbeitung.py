@@ -344,7 +344,7 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
     ergebnis.zeilen = list(zip(nummern, neue))
     try:  # gelbe Zeilen für „Gelbe Belege korrigieren“ merken, auch über spätere Stapel und Ziel-Dateien hinweg
         import offene_liste
-        offene_liste.aufnehmen(ziel, belege_ordner, {(d.name, s): d for d, s in quellen.values()})
+        offene_liste.aufnehmen(ziel, belege_ordner, {(d.name, s): d for d, s in quellen.values()}, warten=120)
     except Exception as exc:
         hinweise.append(f"Offene Prüfungen nicht gespeichert: {exc}")
     _schreibe_pruefung(ergebnis, vorlage, belege_ordner, ki)

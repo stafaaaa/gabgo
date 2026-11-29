@@ -299,9 +299,12 @@ class App:
         try:
             if aufnehmen:
                 ziel = self._aktuelles_ziel()
-                if ziel.is_file() and not offene_liste.erfasst(ziel):
-                    belege = self.belege.get().strip()
-                    offene_liste.aufnehmen(ziel, Path(belege) if belege else None)
+                try:
+                    if ziel.is_file() and not offene_liste.erfasst(ziel):
+                        belege = self.belege.get().strip()
+                        offene_liste.aufnehmen(ziel, Path(belege) if belege else None)
+                except Exception as exc:  # z. B. keine Tankbelege-Datei: die übrigen Einträge trotzdem zeigen
+                    self._schreibe(f"Gelbe Zeilen aus {ziel.name} nicht übernommen: {exc}")
                 liste = offene_liste.abgleichen()
             else:
                 liste = offene_liste.laden()

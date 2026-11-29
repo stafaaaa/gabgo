@@ -108,7 +108,7 @@ def _lesen() -> tuple[list[OffenerBeleg], list[str]]:
         except (TypeError, AttributeError):
             continue
     ziele = [z for z in roh.get("ziele") or [] if isinstance(z, str)]
-    return aus, ziele
+    return aus, list(dict.fromkeys(ziele + [e.ziel for e in aus]))  # Dateien mit Einträgen gelten als erfasst
 
 
 def laden() -> list[OffenerBeleg]:
@@ -169,12 +169,13 @@ def _pdf_suchen(p: pa.PruefZeile, belege_ordner: Path | None, pdfs: dict | None)
     return (str(Path(pdf).resolve()) if pdf else "", seite)
 
 
-def aufnehmen(ziel: Path, belege_ordner: Path | None = None, pdfs: dict | None = None, neue: bool = True) -> None:
+def aufnehmen(ziel: Path, belege_ordner: Path | None = None, pdfs: dict | None = None, neue: bool = True,
+              warten: float = 15.0) -> None:
     """Gelbe Zeilen der Ziel-Datei in die Liste übernehmen und Einträge dieser Datei abgleichen
     (korrigierte fallen weg, verschobene bekommen die neue Zeilennummer). Andere Ziel-Dateien bleiben unberührt.
     pdfs: {(Dateiname, Seite): Pfad} aus dem gerade gelaufenen Import; neue=False: nur abgleichen."""
     ziel = Path(ziel).resolve()
-    with _gesperrt():  # Excel erst unter der Sperre lesen, sonst fehlen Zeilen eines gerade fertigen Imports
+    with _gesperrt(warten):  # Excel erst unter der Sperre lesen, sonst fehlen Zeilen eines gerade fertigen Imports
         zeilen = pa.gelbe_zeilen(ziel)
         liste, ziele = _lesen()
         eigene = [e for e in liste if Path(e.ziel) == ziel]
