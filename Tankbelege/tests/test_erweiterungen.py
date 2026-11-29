@@ -1666,3 +1666,13 @@ def test_pfand_zaehlt_nicht_zum_aus_summe_abgeleiteten_kraftstoffbetrag(fz):
 def test_pfand_macht_richtigen_kraftstoffbetrag_nicht_widerspruechlich(fz):
     d = parse("*DIESEL\n1,889 EUR/Liter\n29,52 Liter\nDiesel 65,76 EUR\nPfand 0,25\nTOTAL 66,01 EUR", fz)
     assert d.kraftstoff_preis == 65.76
+
+
+def test_gesamt_inkl_pfand_ist_kein_pfandbetrag(fz):
+    d = parse("*DIESEL\n1,889 EUR/Liter\n51,71 Liter\nGesamt inkl. Pfand 116,57 EUR", fz)
+    assert d.kraftstoff_preis == 116.57
+
+
+def test_pfandrueckgabe_erhoeht_abgeleiteten_kraftstoffbetrag(fz):
+    d = parse("*DIESEL\n1,889 EUR/Liter\n61,71 Liter\nPfandrückgabe -0,25\nTOTAL 116,32 EUR", fz)
+    assert d.kraftstoff_preis == 116.57

@@ -366,6 +366,17 @@ def _tankkarte(lines: list[str]) -> bool:
     return False
 
 
+def _pfand_betrag(lines: list[str]) -> float:
+    """Summe der Pfandzeilen (ohne Endsummenzeilen wie „Gesamt inkl. Pfand“); Rückgaben zählen negativ."""
+    betrag = 0.0
+    for l in lines:
+        if not PFAND_WORDS.search(l) or TOTAL_WORDS.search(l) or not amounts(l):
+            continue
+        rueck = re.search(r"r[üu]ck|return|gutschrift|-\s*\d|\d\s*-(?!\d)", l, re.I)
+        betrag += -amounts(l)[-1] if rueck else amounts(l)[-1]
+    return round(betrag, 2)
+
+
 def parse_text(text: str, fahrzeuge: FahrzeugListe) -> BelegDaten:
     daten = BelegDaten()
     lines = [l.strip() for l in text.splitlines() if l.strip()]
@@ -448,8 +459,8 @@ def parse_text(text: str, fahrzeuge: FahrzeugListe) -> BelegDaten:
                 break
 
     rabatt = any(RABATT_WORDS.search(l) and any(amounts(l)) for l in lines)
-    pfand_betrag = round(sum(amounts(l)[-1] for l in lines if PFAND_WORDS.search(l) and amounts(l)), 2)
-    pfand = pfand_betrag > 0
+    pfand_betrag = _pfand_betrag(lines)
+    pfand = pfand_betrag != 0
     if daten.menge is not None:
         all_amounts = [a for l in lines for a in amounts(l)]
         price = None
