@@ -48,7 +48,8 @@ POSTEN_ARTEN = [
 ]
 KEIN_POSTEN = re.compile(r"rabatt|gutschein|bonus|payback|punkte|storno|mwst|\bust\b|netto|steuer|pfand", re.I)
 TOTAL_WORDS = re.compile(r"\bsumme\b|gesamt|zu zahlen|\bbetrag\b|\btotal\b", re.I)
-NETTO_WORDS = re.compile(r"netto|mwst|\bust\b|steuer|\bnet\b|\bvat\b", re.I)  # keine Endsumme
+NETTO_WORDS = re.compile(r"netto|\bnet\b|(?!.*\b(?:inkl|incl|brutto))(?=.*(?:mwst|\bust\b|steuer|\bvat\b))", re.I)
+"""Keine Endsumme: Netto- und Steuerzeilen, aber nicht „Gesamt inkl. MwSt.“ / „Brutto“."""
 KM_WORDS = re.compile(r"kilometer\s*-?\s*stand|km\s*[-.]?\s*stand|kilometer|\bkm\s*[:=]", re.I)
 PLATE_WORDS = re.compile(r"kennz|kfz|fahrzeug|\bkz\b", re.I)
 PLATE_ANYWHERE = re.compile(
