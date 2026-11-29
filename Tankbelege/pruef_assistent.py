@@ -12,7 +12,7 @@ from pathlib import Path
 import pymupdf
 from PIL import Image, ImageFilter, ImageOps
 
-from excel_vorlage import ERSTE_DATENZEILE, SHEET_EINTRAG, ExcelVorlage, VorlagenFehler, Zeile
+from excel_vorlage import ERSTE_DATENZEILE, SHEET_EINTRAG, ExcelVorlage, VorlagenFehler, Zeile, sicherung_anlegen
 
 VORSCHAU_ORDNER = "Belege_Vorschau"
 VORSCHAU_DPI = 200
@@ -436,6 +436,7 @@ def _in_offenem_excel_speichern(ziel: Path, n: int, z: Zeile, fz, pruefen=lambda
                                                     datetime(d.year, d.month, d.day) if hasattr(d, "year") else d,
                                                     ws.Range(f"E{n}").Value, ws.Range(f"F{n}").Value,
                                                     ws.Range(f"G{n}").Value])
+        sicherung_anlegen(ziel)
         werte = {"A": fz.endziffer if fz else z.endziffer,
                  "D": datetime(z.datum.year, z.datum.month, z.datum.day) if z.datum else None,
                  "E": z.liter, "F": z.preis, "G": z.kilometerstand}
@@ -664,7 +665,7 @@ class PruefFenster:
                   foreground="#555555").pack(side="bottom", anchor="w", padx=8)
         self.canvas = tk.Canvas(w, background="#d9d9d9", highlightthickness=0)
         self.canvas.pack(fill="both", expand=True, padx=8, pady=4)
-        ttk.Button(werkzeug, text="⟳ Drehen", command=self._drehen).pack(side="left")
+        ttk.Button(werkzeug, text="⟳ 90° drehen", command=self._drehen).pack(side="left")
         ttk.Button(werkzeug, text="Einpassen", command=self._einpassen).pack(side="left", padx=4)
         ttk.Button(werkzeug, text="+", width=3, command=lambda: self._zoomen(1.25)).pack(side="left")
         ttk.Button(werkzeug, text="−", width=3, command=lambda: self._zoomen(0.8)).pack(side="left", padx=(2, 4))
@@ -679,7 +680,6 @@ class PruefFenster:
             var = tk.StringVar()
             e = ttk.Entry(form, textvariable=var)
             e.grid(row=i, column=1, sticky="ew", padx=(6, 0), pady=1)
-            e.bind("<Return>", lambda _e: self._speichern())
             e.bind("<FocusIn>", lambda _e, k=key: self._zu_markierung(k, nur_feld=True))
             self.felder[key] = var
         self.speichern_btn = ttk.Button(knoepfe, text="Speichern & Nächster", command=self._speichern)
@@ -689,6 +689,12 @@ class PruefFenster:
         self.zurueck_btn.pack(side="left")
         ttk.Button(knoepfe, text="Schließen", command=w.destroy).pack(side="right")
 
+        # Tastatur: Enter = Speichern & Nächster, Pfeil links = Zurück (im Eingabefeld: Alt+Pfeil links), Esc = Überspringen
+        w.bind("<Return>", lambda _e: self._speichern())
+        w.bind("<KP_Enter>", lambda _e: self._speichern())
+        w.bind("<Escape>", lambda _e: self._ueberspringen())
+        w.bind("<Left>", self._links)
+        w.bind("<Alt-Left>", lambda _e: self._zurueck())
         self.canvas.bind("<Configure>", lambda _e: self._anpassen())
         self.canvas.bind("<MouseWheel>", lambda e: self._zoomen(1.15 if e.delta > 0 else 1 / 1.15))
         self.canvas.bind("<Button-4>", lambda _e: self._zoomen(1.15))
@@ -925,6 +931,11 @@ class PruefFenster:
         self.verlauf.append(self.pos)
         self.pos += 1
         self._laden()
+
+    def _links(self, e):
+        """Pfeil links: Zurück – außer im Eingabefeld, dort bewegt er den Cursor."""
+        if not isinstance(e.widget, (self.tk.Entry, self.tk.ttk.Entry)):
+            self._zurueck()
 
     def _zurueck(self):
         """Den zuletzt bearbeiteten/übersprungenen Beleg der Sitzung mit Bild, Markierungen und Werten neu laden."""

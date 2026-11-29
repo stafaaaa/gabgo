@@ -150,6 +150,8 @@ class App:
         btns.grid(row=4, column=0, columnspan=3, sticky="ew", pady=(6, 0))
         self.start_btn = ttk.Button(btns, text="Start", command=self._start)
         self.start_btn.pack(side="left")
+        self.alle_btn = ttk.Button(btns, text=f"Alle Dateien in {OFFEN_ORDNER} verarbeiten", command=self._alle_offenen)
+        self.alle_btn.pack(side="left", padx=(6, 0))
         self.open_btn = ttk.Button(btns, text="Ergebnis öffnen", command=self._oeffnen, state="disabled")
         self.open_btn.pack(side="left", padx=6)
         self.pruef_btn = ttk.Button(btns, text="Gelbe Belege korrigieren", command=self._pruefen)
@@ -272,11 +274,22 @@ class App:
         if ANBIETER[ki.anbieter][2] and not ki.api_key:
             return messagebox.showerror("Fehler", f"Für {ANBIETER[ki.anbieter][0]} bitte einen API-Key eintragen "
                                         "oder „Aus (nur OCR)“ wählen.")
-        self.start_btn.configure(state="disabled")
+        for b in (self.start_btn, self.alle_btn):
+            b.configure(state="disabled")
         self.open_btn.configure(state="disabled")
         self.progress["value"] = 0
         self._schreibe(f"--- Start: {belege} ---\nVorlage (fest hinterlegt): {vorlage}\nKI: {ki.beschreibung()}")
         threading.Thread(target=self._arbeite, args=(vorlage, belege, ziel, ki), daemon=True).start()
+
+    def _alle_offenen(self):
+        """Ein Klick: alle PDFs/Bildscans aus „01_Offen_fuer_App“ neben der Ziel-Datei verarbeiten."""
+        if not self.ziel.get().strip():
+            return messagebox.showerror("Fehler", "Bitte einen Ziel-Dateinamen angeben.")
+        offen = self._ordner_anlegen(umstellen=False)
+        if offen is None:
+            return messagebox.showerror("Fehler", f"Ordner {OFFEN_ORDNER} neben der Ziel-Datei nicht verfügbar.")
+        self.belege.set(str(offen))
+        self._start()
 
     def _arbeite(self, vorlage, belege, ziel, ki):
         try:
@@ -307,13 +320,15 @@ class App:
                     modus = "Angehängt an" if erg.angehaengt else "Gespeichert"
                     self._schreibe(f"{modus}: {erg.ziel}\nPrüfprotokoll: {erg.pruefung}")
                     self.status.set(f"Fertig – {len(erg.zeilen)} Zeilen, {len(erg.hinweise)} Hinweise")
-                    self.start_btn.configure(state="normal")
+                    for b in (self.start_btn, self.alle_btn):
+                        b.configure(state="normal")
                     self.open_btn.configure(state="normal")
                     self._offene_zaehlen()
                 elif ev[0] == "error":
                     self._schreibe("FEHLER: " + ev[1])
                     self.status.set("Fehler")
-                    self.start_btn.configure(state="normal")
+                    for b in (self.start_btn, self.alle_btn):
+                        b.configure(state="normal")
                     messagebox.showerror("Fehler", ev[1].split("\n")[0])
         except queue.Empty:
             pass

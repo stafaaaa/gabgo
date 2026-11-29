@@ -29,6 +29,12 @@ Auswahldialog öffnet dort. Nach einem Import aus `01_Offen_fuer_App` verschiebt
 mit demselben Namen, bekommt die neue einen Zeitstempel (`Beleg_20261129_1055.pdf`). Dateien mit Lesefehlern oder
 einer nicht übernommenen Seite bleiben
 liegen. Die offene Prüf-Liste merkt sich den neuen Pfad. Aus anderen Belege-Ordnern wird nichts verschoben.
+**„Alle Dateien in 01_Offen_fuer_App verarbeiten“** verarbeitet mit einem Klick alle PDFs und Bildscans aus
+`01_Offen_fuer_App` neben der Ziel-Datei und verschiebt sie danach wie oben nach `02_Durchgelaufen`.
+
+**Sicherung:** Vor jedem Schreiben in eine bestehende Excel-Datei (Import und Prüf-Fenster) legt die App eine Kopie
+mit Zeitstempel in `04_Backup` neben der Datei ab (`Tanken_2026_20261129_141502.xlsx`). Je Excel-Datei bleiben die
+letzten 10 Sicherungen, ältere werden gelöscht. Ist keine Sicherung möglich, wird nichts geändert.
 
 ## Ablauf
 
@@ -85,7 +91,7 @@ Unnötige gelbe Markierungen vermeidet die App so:
 (200 dpi, ohne weiße Ränder) in `Belege_Vorschau\` neben der Ziel-Datei. Der Prüfhinweis in Spalte H ist ein
 Link darauf (`=HYPERLINK("Belege_Vorschau/<Datei>_S<Seite>.png"; "* Bitte prüfen …")`); ein Klick öffnet nur das
 kleine Bild. Der Knopf **„Gelbe Belege korrigieren (N offen)“** öffnet ein schmales Fenster (immer im Vordergrund, rechts am
-Bildschirmrand) mit dem Beleg (Mausrad: Zoom, rechte Maustaste: verschieben, „Drehen“) und den Feldern Endziffer, Datum,
+Bildschirmrand) mit dem Beleg (Mausrad: Zoom, rechte Maustaste: verschieben, „90° drehen“ für quer liegende Scans) und den Feldern Endziffer, Datum,
 Liter, Preis und Kilometerstand. Unsichere Felder sind im Beleg farbig umrahmt und beschriftet (z. B. „Preis?“);
 die Position stammt aus den OCR-Wortkoordinaten bzw. aus den Koordinaten, die eine Vision-KI mitliefert, und
 liegt als `.json` neben dem Bild. Beim Öffnen und beim Klick in ein unsicheres Feld zoomt das Fenster auf diese
@@ -101,6 +107,8 @@ schreibt sie in die Datei.
 **„◀ Zurück“** geht einen oder mehrere Schritte zu den in dieser Sitzung gespeicherten oder übersprungenen Belegen
 zurück, mit Bild, Markierungen und den zuletzt gespeicherten Werten. Erneutes Speichern ändert dieselbe Excel-Zeile,
 es entsteht keine zweite. Beim ersten Beleg der Sitzung ist der Knopf ausgegraut.
+**Tastatur:** `Enter` = Speichern & Nächster, `Pfeil links` = Zurück (in einem Eingabefeld bewegt er den Cursor,
+dort `Alt`+`Pfeil links`), `Esc` = Überspringen. Markieren & Zuordnen funktioniert auch im gedrehten Bild.
 **Offene Liste über alle Stapel:** Jeder Import ergänzt die Datei `offene_pruefungen.json` im Einstellungsordner
 (`%APPDATA%\Tankbelege\`) um seine gelben Belege – mit Ziel-Datei und Zeile, PDF-Pfad und Seite, erkannten Werten,
 Prüfhinweis und Markierungen. Ältere Einträge bleiben erhalten, auch aus anderen Ziel-Dateien und nach einem Neustart.

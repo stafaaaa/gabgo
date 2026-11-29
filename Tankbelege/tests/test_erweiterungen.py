@@ -1153,3 +1153,46 @@ def test_zurueck_speichern_nach_normalisierter_endziffer(tmp_path):
                           kilometerstand=z.kilometerstand, hinweis="")
     pa.zeile_speichern(ziel, 3, pa.werte_lesen("545E", "20.01.2026", "40", "72,96", "11900"), erwartet=gespeichert)
     assert _eintragungen(ziel)[0][5] == 72.96
+
+
+def test_sicherung_vor_jedem_schreiben_letzte_zehn(tmp_path):
+    from excel_vorlage import BACKUP_ORDNER, sicherung_anlegen
+    ziel = tmp_path / "z.xlsx"
+    ExcelVorlage(VORLAGE).speichern(ziel, [Zeile("545E", date(2026, 1, 20), 40.0, 70.0, 11836)])
+    assert not (tmp_path / BACKUP_ORDNER).exists()  # neue Datei: nichts zu sichern
+    ExcelVorlage(ziel).speichern(ziel, [Zeile("545E", date(2026, 1, 21), 30.0, 52.5)], anhaengen=True)
+    kopien = list((tmp_path / BACKUP_ORDNER).glob("z_*.xlsx"))
+    assert len(kopien) == 1 and len(_eintragungen(kopien[0])) == 1
+    for _ in range(12):
+        sicherung_anlegen(ziel)
+    assert len(list((tmp_path / BACKUP_ORDNER).glob("z_*.xlsx"))) == 10
+
+
+def test_pruef_fenster_tastatur_kuerzel(tmp_path):
+    from types import SimpleNamespace
+    tk = pytest.importorskip("tkinter")
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("keine Anzeige")
+    try:
+        belege, ziel = _gelbe_datei(tmp_path)
+        f = pa.PruefFenster(root, ziel, belege)
+        root.update()
+        assert all(f.win.bind(k) for k in ("<Return>", "<KP_Enter>", "<Escape>", "<Left>", "<Alt-Left>"))
+        assert not any(e.bind("<Return>") for e in f.win.winfo_children() if isinstance(e, tk.ttk.Entry))
+        f._ueberspringen()
+        assert f.pos == 1
+        eingabe = next(w for w in _alle_widgets(f.win) if isinstance(w, tk.ttk.Entry))
+        f._links(SimpleNamespace(widget=eingabe))
+        assert f.pos == 1  # im Eingabefeld bewegt Pfeil links nur den Cursor
+        f._links(SimpleNamespace(widget=f.canvas))
+        assert f.pos == 0
+    finally:
+        root.destroy()
+
+
+def _alle_widgets(w):
+    for c in w.winfo_children():
+        yield c
+        yield from _alle_widgets(c)

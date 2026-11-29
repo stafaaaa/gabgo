@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import posixpath
 import re
+import shutil
 import zipfile
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -42,6 +43,32 @@ CELL_RE = re.compile(r'<c r="([A-Z]+)(\d+)"([^>]*?)(?:/>|>(.*?)</c>)', re.S)
 
 class VorlagenFehler(Exception):
     pass
+
+
+BACKUP_ORDNER, BACKUP_ANZAHL = "04_Backup", 10
+
+
+def sicherung_anlegen(ziel: Path, anzahl: int = BACKUP_ANZAHL) -> Path | None:
+    """Vor dem Schreiben: Kopie von ziel mit Zeitstempel in „04_Backup“ neben der Datei; je Datei bleiben die
+    letzten `anzahl` Sicherungen. Fehlt ziel noch, gibt es nichts zu sichern."""
+    ziel = Path(ziel)
+    if not ziel.is_file():
+        return None
+    ordner = ziel.parent / BACKUP_ORDNER
+    try:
+        ordner.mkdir(exist_ok=True)
+        stempel = datetime.now().strftime("%Y%m%d_%H%M%S")
+        kopie, i = ordner / f"{ziel.stem}_{stempel}{ziel.suffix}", 2
+        while kopie.exists():
+            kopie, i = ordner / f"{ziel.stem}_{stempel}_{i}{ziel.suffix}", i + 1
+        shutil.copy2(ziel, kopie)
+        muster = re.compile(re.escape(ziel.stem) + r"_\d{8}_\d{6}(_\d+)?" + re.escape(ziel.suffix) + "$", re.I)
+        alte = sorted((p for p in ordner.iterdir() if muster.match(p.name)), key=lambda p: p.name)
+        for p in alte[:-anzahl] if anzahl > 0 else alte:
+            p.unlink(missing_ok=True)
+        return kopie
+    except OSError as exc:
+        raise VorlagenFehler(f"Sicherungskopie in {ordner} nicht möglich: {exc} – nichts geändert.") from None
 
 
 @dataclass
@@ -274,6 +301,7 @@ class ExcelVorlage:
             parts["xl/workbook.xml"] = wb.encode("utf-8")
 
         ziel.parent.mkdir(parents=True, exist_ok=True)
+        sicherung_anlegen(ziel)
         tmp = ziel.with_name(ziel.name + ".tmp")
         try:
             with zipfile.ZipFile(tmp, "w") as z:
