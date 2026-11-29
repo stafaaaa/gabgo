@@ -1424,3 +1424,13 @@ def test_alter_verzeichniseintrag_nicht_bei_mehreren_arbeitsmappen(tmp_path):
     assert pa.index_finden(ziel, z) == (str(tmp_path / "y.pdf"), 2)
     ExcelVorlage(VORLAGE).speichern(tmp_path / "b.xlsx", [])
     assert pa.index_finden(ziel, z) == ("", 0)
+
+
+def test_gleich_teure_zusatzposition_eines_anderen_belegs_bleibt_erhalten(tmp_path):
+    ziel = tmp_path / "z.xlsx"
+    d = date(2026, 1, 20)
+    ExcelVorlage(VORLAGE).speichern(ziel, [Zeile(None, d, 30.0, 52.5, 9000), Zeile(None, d, "Wäsche", 7.99, 9000),
+                                           Zeile(None, d, 40.0, 70.0, 11836)])
+    _pdf(tmp_path / "B", "a.pdf", "Diesel 40,00 l 70,00\n1,750 €/l\nAdBlue 7,99\nSumme 77,99" + FUSS)
+    erg = verarbeiten(VORLAGE, tmp_path / "B", ziel)
+    assert [(z.endziffer, z.liter, z.preis) for _, z in erg.zeilen] == [("545E", "Wäsche", 7.99)]

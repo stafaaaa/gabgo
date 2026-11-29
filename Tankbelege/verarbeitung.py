@@ -366,8 +366,9 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
                 eintraege.append(schluessel(z.key()))  # nicht in "gesehen": ein eigener Waschbeleg bleibt möglich
                 neue.append(z)
                 continue
-            if z.zusatz and haupt == "anders" and id(z) not in ziele and any(
-                    n not in ergaenzen and _ohne_endziffer_gleich(k, z.key(), True) for n, k, _ in excel.eintrag_zeilen):
+            if z.zusatz and haupt == "anders" and id(z) not in ziele and z.kilometerstand is not None and any(
+                    n not in ergaenzen and km == z.kilometerstand and _ohne_endziffer_gleich(k, z.key(), True)
+                    for n, k, km in excel.eintrag_zeilen):  # gleicher km-Stand: derselbe Beleg
                 ergebnis.duplikate += 1  # z. B. nach Sortieren nicht mehr direkt unter der Hauptzeile: nicht doppelt buchen
                 hinweise.append(f"{seite.name}: Zusatzposition steht schon ohne Endziffer in der Datei, aber nicht direkt "
                                 f"unter dem Beleg – nicht doppelt eingetragen, Endziffer dort bitte prüfen "
