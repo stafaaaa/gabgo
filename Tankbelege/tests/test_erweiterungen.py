@@ -1130,3 +1130,26 @@ def test_netto_summe_ist_keine_endsumme(fz):
 def test_erdgas_betrag_in_eigener_zeile(fz):
     d = parse("Super E10 30,00 l 52,50\n1,750 €/l\nErdgas H\n10,00 kg\n14,90 EUR", fz)
     assert d.menge == 30.0 and ("Erdgas", 14.9) in d.posten and liter(d) == [(30.0, 67.4)]
+
+
+def test_bruttosumme_inkl_mwst_ist_endsumme(fz):
+    d = parse("Diesel 40,00 l 70,00\n1,750 €/l\nKaffee 3,20\nGesamt inkl. MwSt. 73,20", fz)
+    assert d.summe == 73.2 and liter(d) == [(40.0, 73.2)]
+
+
+def test_zahlbetrag_unter_erdgas_ist_kein_erdgaspreis(fz):
+    d = parse("Super E10 30,00 l 52,50\n1,750 €/l\nErdgas H\n10,00 kg\n67,40\nSumme 67,40", fz)
+    assert ("Erdgas", 67.4) not in d.posten and liter(d) == [(30.0, 67.4)]
+
+
+def test_zurueck_speichern_nach_normalisierter_endziffer(tmp_path):
+    from dataclasses import replace
+    _, ziel = _gelbe_datei(tmp_path)
+    erste = pa.gelbe_zeilen(ziel)[0]
+    z = pa.werte_lesen("545 e", "20.01.2026", "40", "71,96", "11900")
+    pa.zeile_speichern(ziel, 3, z, erwartet=erste)
+    fz = ExcelVorlage(ziel).endziffer_bekannt(z.endziffer)
+    gespeichert = replace(erste, endziffer=fz.endziffer, datum=z.datum, liter=z.liter, preis=z.preis,
+                          kilometerstand=z.kilometerstand, hinweis="")
+    pa.zeile_speichern(ziel, 3, pa.werte_lesen("545E", "20.01.2026", "40", "72,96", "11900"), erwartet=gespeichert)
+    assert _eintragungen(ziel)[0][5] == 72.96
