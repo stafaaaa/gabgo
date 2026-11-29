@@ -1312,3 +1312,14 @@ def test_zwei_gleich_teure_zusatzposten_bekommen_beide_die_endziffer(tmp_path):
     erg = verarbeiten(VORLAGE, tmp_path / "B", ziel)
     assert erg.zeilen == [] and len(erg.ergaenzt) == 3
     assert [r[0] for r in _eintragungen(ziel)] == ["545E"] * 3
+
+
+def test_vollstaendigerer_scan_mit_weiterem_zusatzposten_bucht_kraftstoff_nicht_doppelt(tmp_path):
+    ziel = tmp_path / "z.xlsx"
+    d = date(2026, 1, 20)
+    ExcelVorlage(VORLAGE).speichern(ziel, [Zeile(None, d, 40.0, 70.0, 11836), Zeile(None, d, None, 5.0, 11836)])
+    _pdf(tmp_path / "B", "a.pdf", "Diesel 40,00 l 70,00\n1,750 €/l\nInnenreinigung 5,00\nWischwasser 5,00\n"
+                                  "Summe 80,00" + FUSS)
+    erg = verarbeiten(VORLAGE, tmp_path / "B", ziel)
+    assert len(erg.ergaenzt) == 2 and erg.zeilen == []  # zweiter gleicher Posten: wie gleiche Position, kein Neueintrag
+    assert [(r[0], r[4], r[5]) for r in _eintragungen(ziel)] == [("545E", 40, 70), ("545E", None, 5)]

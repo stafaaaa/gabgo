@@ -343,10 +343,10 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
                       and _ohne_endziffer_gleich(alt.key(), z.key(), z.zusatz)), None)
             if n is not None or i is not None:
                 ziele[id(z)] = (n, i)
-        offen = [z for z in pz if not _unvollstaendig(z) and schluessel(z.key()) not in gesehen
+        offen = [z for z in pz if not z.zusatz and not _unvollstaendig(z) and schluessel(z.key()) not in gesehen
                  and not _korrigiert(schluessel(z.key()), korrigiert)]  # schon vorhandene Positionen zählen als Treffer
         if any(id(z) not in ziele for z in offen):
-            ziele = {}  # derselbe Beleg nur, wenn alle Positionen übereinstimmen (z. B. nicht nur die Wäsche)
+            ziele = {}  # derselbe Beleg nur, wenn die Hauptzeile übereinstimmt (z. B. nicht nur die Wäsche)
         haupt = None  # Hauptzeile "neu" oder "dup": Zusatzzeilen desselben Belegs folgen ihr
         for z in pz:
             if z.zusatz and haupt == "dup":
