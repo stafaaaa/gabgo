@@ -433,7 +433,7 @@ def _in_offenem_excel_speichern(ziel: Path, n: int, z: Zeile, fz, pruefen=lambda
         ws = wb.Worksheets(SHEET_EINTRAG)
         d = ws.Range(f"D{n}").Value
         pruefen(str(ws.Range(f"H{n}").Value or ""), [ws.Range(f"A{n}").Value,
-                                                    datetime(d.year, d.month, d.day) if d else None,
+                                                    datetime(d.year, d.month, d.day) if hasattr(d, "year") else d,
                                                     ws.Range(f"E{n}").Value, ws.Range(f"F{n}").Value,
                                                     ws.Range(f"G{n}").Value])
         werte = {"A": fz.endziffer if fz else z.endziffer,
@@ -944,7 +944,8 @@ class PruefFenster:
         except (ValueError, VorlagenFehler, OSError) as exc:
             return messagebox.showerror("Nicht gespeichert", str(exc), parent=self.win)
         # gespeicherter Stand (Spalte H ist jetzt leer): „Zurück“ zeigt ihn, erneutes Speichern ändert dieselbe Zeile
-        self.zeilen[self.pos] = replace(alt, endziffer=z.endziffer, datum=z.datum, liter=z.liter, preis=z.preis,
+        fz = ExcelVorlage(self.ziel).endziffer_bekannt(z.endziffer) if z.endziffer not in (None, "") else None
+        self.zeilen[self.pos] = replace(alt, endziffer=fz.endziffer if fz else z.endziffer, datum=z.datum, liter=z.liter, preis=z.preis,
                                         kilometerstand=z.kilometerstand, hinweis="")
         self.stand[self.pos] = "gespeichert"
         if self.eintraege[self.pos] is not None:
