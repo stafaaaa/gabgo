@@ -161,7 +161,9 @@ def frage_ki(ki: KiEinstellung, text: str | None, bild, fahrzeuge: bc.FahrzeugLi
     b64 = _bild_b64(bild) if bild is not None else None
     versuche = [b64] * KI_VERSUCHE + ([None] if b64 and text else [])
     fehler: Exception | None = None
-    for i, mit_bild in enumerate(versuche):
+    i = 0
+    while i < len(versuche):
+        mit_bild = versuche[i]
         if i:
             time.sleep(pause)
         prompt = bc.ki_prompt(text, fahrzeuge, mit_bild is not None)
@@ -170,6 +172,12 @@ def frage_ki(ki: KiEinstellung, text: str | None, bild, fahrzeuge: bc.FahrzeugLi
             return bc._from_llm(json_aus_text(antwort), fahrzeuge)
         except (urllib.error.URLError, OSError, ValueError, KeyError, IndexError, TypeError) as exc:
             fehler = exc
-            if re.match(r"HTTP 4(?!08|29)\d\d", str(exc)) or "kein API-Key" in str(exc):
-                break  # z. B. falscher Key: Wiederholen hilft nicht
+            if re.match(r"HTTP 40[13]\b", str(exc)) or "kein API-Key" in str(exc):
+                break  # falscher Key: Wiederholen hilft nicht
+            if re.match(r"HTTP 4(?!08|29)\d\d", str(exc)):  # Anfrage abgelehnt (z. B. Bild): nur noch Text
+                if mit_bild is None or versuche[-1] is not None:
+                    break
+                i = len(versuche) - 1
+                continue
+        i += 1
     raise fehler
