@@ -448,7 +448,8 @@ def parse_text(text: str, fahrzeuge: FahrzeugListe) -> BelegDaten:
                 break
 
     rabatt = any(RABATT_WORDS.search(l) and any(amounts(l)) for l in lines)
-    pfand = any(PFAND_WORDS.search(l) and any(amounts(l)) for l in lines)
+    pfand_betrag = round(sum(amounts(l)[-1] for l in lines if PFAND_WORDS.search(l) and amounts(l)), 2)
+    pfand = pfand_betrag > 0
     if daten.menge is not None:
         all_amounts = [a for l in lines for a in amounts(l)]
         price = None
@@ -463,14 +464,14 @@ def parse_text(text: str, fahrzeuge: FahrzeugListe) -> BelegDaten:
                         price = vals[-1]
                         calc = round(daten.menge * unit_price, 2) if unit_price else None
                         passt_summe = daten.summe is not None and abs(
-                            daten.summe - (daten.waesche_preis or 0) - sum(p for _, p in daten.posten) - price) <= 0.02
+                            daten.summe - pfand_betrag - (daten.waesche_preis or 0) - sum(p for _, p in daten.posten) - price) <= 0.02
                         if calc and not rabatt and not passt_summe and _eine_ziffer_anders(price, calc):  # z. B. 56,30 statt 66,30 gelesen
                             daten.hinweise.append(f"OCR-Korrektur Kraftstoffpreis {_fmt(price)} -> {_fmt(calc)} "
                                                   f"(Liter x Literpreis)")
                             price = calc
                         break
         if price is None and daten.summe is not None:
-            price = round(daten.summe - (daten.waesche_preis or 0) - sum(p for _, p in daten.posten), 2)
+            price = round(daten.summe - pfand_betrag - (daten.waesche_preis or 0) - sum(p for _, p in daten.posten), 2)
             daten.hinweise.append("Kraftstoffpreis aus Summe abgeleitet")
             daten.preis_abgeleitet = True
         if price is None and unit_price:
