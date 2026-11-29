@@ -312,7 +312,11 @@ class ExcelVorlage:
         # Umzug: datierte Zeilen aus "Eintragungen", Zeilen mit fremdem Monat aus Monats-Reitern
         self.umgezogen: dict[tuple, tuple] = {}
         umzug: dict[str, list] = {}  # Ziel-Reiter -> [(alte Ref, Zeilen-XML, Datum)]
+        self.umzug_gesperrt: list[str] = []
         for blatt in list(sheets):
+            if any("comments" in t.lower() for t in self._rels(blaetter[blatt].sheet_part).values()):
+                self.umzug_gesperrt.append(blatt)  # Excel-Kommentare hängen an Zellen und zögen nicht mit
+                continue
             ende = re.search(r'<table\b[^>]*?\sref="[A-Z]+\d+:[A-Z]+(\d+)"',
                              parts[blaetter[blatt].table_part].decode("utf-8"))
             ende = int(ende.group(1)) if ende else 0

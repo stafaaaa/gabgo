@@ -248,3 +248,19 @@ def test_notiz_unter_monatstabelle_bleibt(tmp_path):
     wb = openpyxl.load_workbook(ziel)
     assert wb["2026-01"]["A10"].value == "Summe Januar" and wb["Eintragungen"].max_row == 2
     assert 390 in [r[0] for r in wb["2026-01"].iter_rows(min_row=3, values_only=True)]
+
+
+def test_reiter_mit_kommentaren_wird_nicht_umsortiert(tmp_path):
+    from openpyxl.comments import Comment
+    ziel = tmp_path / "z.xlsx"
+    ExcelVorlage(VORLAGE).speichern(ziel, [Zeile(1800, None, 40.0, 70.0, pruefhinweis="* Datum fehlt"),
+                                           Zeile(390, None, 30.0, 52.5, pruefhinweis="* Datum fehlt")])
+    wb = openpyxl.load_workbook(ziel)
+    wb["Eintragungen"]["F4"].comment = Comment("Tankkarte", "Mos")
+    wb["Eintragungen"]["D3"] = date(2026, 1, 20)
+    wb.save(ziel)
+    excel = ExcelVorlage(ziel)
+    excel.speichern(ziel, [], anhaengen=True)
+    assert excel.umzug_gesperrt == ["Eintragungen"] and excel.umgezogen == {}
+    ws = openpyxl.load_workbook(ziel)["Eintragungen"]
+    assert ws["A4"].value == 390 and ws["F4"].comment.text == "Tankkarte"

@@ -389,6 +389,9 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
     nummern = excel.speichern(ziel, neue, anhaengen=anhaengen, neue_fahrzeuge=ergebnis.neue_fahrzeuge,
                               ergaenzen=ergaenzen)
     ergebnis.zeilen = list(zip(nummern, neue))
+    for blatt in excel.umzug_gesperrt:
+        hinweise.append(f"Reiter „{blatt}“ enthält Excel-Kommentare – Zeilen daraus werden nicht in andere Reiter "
+                        f"verschoben, damit die Kommentare bei ihrem Beleg bleiben.")
     migriert = sum(1 for (a, _), (b, _) in excel.umgezogen.items() if a == SHEET_EINTRAG and b != SHEET_EINTRAG)
     if migriert:
         hinweise.append(f"{migriert} vorhandene Zeile{'n' if migriert > 1 else ''} mit Datum aus „{SHEET_EINTRAG}“ "

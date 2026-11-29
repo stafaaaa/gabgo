@@ -15,7 +15,8 @@ geändert wurde. Beim ersten Import in eine ältere Datei ziehen so alle vorhand
 „Eintragungen“ in die Monats-Reiter. Vor jedem Eintrag prüft die App alle Reiter auf denselben Beleg (Datum, Betrag
 und Endziffer bzw. Menge); Duplikate werden nicht eingetragen, das Prüfprotokoll nennt Reiter und Zeile des
 vorhandenen Eintrags. Ist die Datei in Excel geöffnet, kann das Prüf-Fenster eine Zeile nicht in einen anderen
-Reiter verschieben und bittet darum, Excel zu schließen.
+Reiter verschieben und bittet darum, Excel zu schließen. Hat ein Reiter Excel-Kommentare, bleiben seine Zeilen
+stehen (Hinweis im Prüfprotokoll), damit die Kommentare nicht an einem anderen Beleg landen.
 
 ## Start
 
