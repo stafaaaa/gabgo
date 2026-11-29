@@ -431,7 +431,7 @@ class ExcelVorlage:
             if isinstance(z, _Umzug):
                 cells = [c.group(0) for c in CELL_RE.finditer(z.zeile(n))]
                 spalten = {c.group(1) for c in CELL_RE.finditer(z.zeile(n))}
-                kopf = re.match(r"<row [^>]*?(?=/?>)", z.zeile(n)).group(0)
+                kopf = re.sub(r'\shidden="[^"]*"', "", re.match(r"<row [^>]*?(?=/?>)", z.zeile(n)).group(0))
                 if n in later:
                     cells += [c for c in _fremde_zellen(later.pop(n)) if re.match(r'<c r="([A-Z]+)', c).group(1)
                               not in spalten]

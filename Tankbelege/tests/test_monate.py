@@ -189,3 +189,14 @@ def test_pruef_fenster_zurueck_nach_umzug(tmp_path):
         root.destroy()
     assert [(r[3].date(), r[5]) for r in belegzeilen(ziel)] == [(date(2026, 2, 5), 71.0)]
     assert openpyxl.load_workbook(ziel)["Eintragungen"].max_row == 2
+
+
+def test_umzug_ausgefilterte_zeile_wird_sichtbar(tmp_path):
+    ziel = tmp_path / "z.xlsx"
+    ExcelVorlage(VORLAGE).speichern(ziel, [Zeile(1800, None, 40.0, 70.0, pruefhinweis="* Datum fehlt")])
+    wb = openpyxl.load_workbook(ziel)
+    wb["Eintragungen"].row_dimensions[3].hidden = True  # in Excel ausgefiltert
+    wb["Eintragungen"]["D3"] = date(2026, 1, 20)
+    wb.save(ziel)
+    ExcelVorlage(ziel).speichern(ziel, [], anhaengen=True)
+    assert not openpyxl.load_workbook(ziel)["2026-01"].row_dimensions[3].hidden
