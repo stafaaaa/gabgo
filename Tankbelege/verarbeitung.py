@@ -195,6 +195,7 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
     gesamt = bc.count_belege(belege_ordner)
     schluessel = excel.fahrzeuge.eintrag_schluessel
     gesehen = {schluessel(k) for k in excel.vorhandene}
+    vorher = set(gesehen)  # nur Zeilen, die schon vor diesem Lauf in der Datei standen
     # Einträge, deren Preis in Excel ergänzt wurde, sollen ohne erkannten Preis nicht erneut erscheinen.
     nachgetragen = {schluessel(k)[:3] for k in excel.vorhandene if k[3] is not None}
     eintraege = [schluessel(k) for k in excel.eintraege]
@@ -283,7 +284,7 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
         uebernommen = False
         pz = _mit_pruefhinweis(daten, zeilen, id(daten) in km_ergaenzt)
         alt = [schluessel(z.key()) for z in _einzelpositionen(daten)]
-        if alt and all(k in gesehen for k in alt) and any(schluessel(z.key()) not in alt for z in pz):
+        if alt and all(k in vorher for k in alt) and any(schluessel(z.key()) not in alt for z in pz):
             ergebnis.duplikate += 1
             hinweise.append(f"{seite.name}: steht schon mit einzelnen Positionen in der Datei (früherer Import) – "
                             f"übersprungen ({', '.join(_zeile_text(z) for z in _einzelpositionen(daten))})")
