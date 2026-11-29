@@ -64,6 +64,19 @@ def test_andere_ordner_und_unlesbare_dateien_bleiben(tmp_path):
     assert (offen / "kaputt.pdf").is_file() and list(erg.verschoben) == [offen / "a.pdf"]
     assert any("kaputt.pdf: bleibt in 01_Offen_fuer_App" in h for h in erg.hinweise)
 
+    _pdf(offen, "leer.pdf", "Quittung ohne Tankdaten")  # Seite nicht übernommen: bleibt zum Nachtragen liegen
+    erg = verarbeiten(VORLAGE, offen, tmp_path / "x" / "z.xlsx")
+    assert (offen / "leer.pdf").is_file() and erg.verschoben == {}
+
+
+def test_gleichnamiger_scan_ueberschreibt_vorschau_nicht(tmp_path):
+    ziel = tmp_path / "z.xlsx"
+    verarbeiten(VORLAGE, _offen(tmp_path), ziel)
+    verarbeiten(VORLAGE, _offen(tmp_path, text=OHNE_KZ.replace("20.01", "23.01")), ziel)
+    vorschau = [p.vorschau for p in pa.gelbe_zeilen(ziel)]
+    assert len(vorschau) == 2 and len(set(vorschau)) == 2
+    assert all((tmp_path / v).is_file() for v in vorschau)
+
 
 def test_alte_eintraege_bekommen_den_neuen_pfad(tmp_path):
     belege = tmp_path / "Belege"

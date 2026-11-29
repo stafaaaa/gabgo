@@ -189,7 +189,7 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
     gelesen: list[tuple] = []
     quellen: dict[str, tuple] = {}
     ki_positionen: dict[str, tuple] = {}
-    nicht_gelesen: set[Path] = set()  # Dateien mit Lesefehlern bleiben zum erneuten Versuch liegen
+    nicht_gelesen: set[Path] = set()  # Dateien mit nicht übernommenen Seiten bleiben in 01 liegen
     fortschritt(0, gesamt, "Starte ...")
     for nr, seite in enumerate(bc.iter_belege(belege_ordner), 1):
         fortschritt(nr - 1, gesamt, f"Lese {seite.name}")
@@ -223,6 +223,7 @@ def _verarbeiten(vorlage: Path, belege_ordner: Path, ziel: Path, ki: ki_anbieter
                 if daten.summe else ""
             hinweise.append(f"{seite.name}: NICHT übernommen – fehlt: {', '.join(fehlt) or 'eindeutige Position'}"
                             f"{roh}. Erkannt: {_kurz(daten)}.{betrag}")
+            nicht_gelesen.add(seite.datei)
             ergebnis.uebersprungen += 1
             continue
         gelesen.append((seite, daten))
@@ -382,7 +383,7 @@ def verarbeitete_verschieben(belege_ordner: Path, dateien, nicht_gelesen: set, h
     aus = {}
     for datei in dateien:
         if datei in nicht_gelesen:
-            hinweise.append(f"{datei.name}: bleibt in {pruef_assistent.OFFEN_ORDNER} (nicht vollständig gelesen).")
+            hinweise.append(f"{datei.name}: bleibt in {pruef_assistent.OFFEN_ORDNER} (nicht alle Seiten übernommen).")
             continue
         try:
             neu = fertig_pfad(datei)
