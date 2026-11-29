@@ -1091,3 +1091,42 @@ def test_pruef_fenster_zeigt_und_zoomt_markierung(tmp_path):
         assert f.drehung == 90 and f.auto_einpassen
     finally:
         root.destroy()
+
+
+def test_zurueck_speichern_nach_sortieren_wird_abgewiesen(tmp_path):
+    from dataclasses import replace
+    _, ziel = _gelbe_datei(tmp_path)
+    erste, zweite = pa.gelbe_zeilen(ziel)
+    z1 = pa.werte_lesen("545E", "20.01.2026", "40", "71,96", "11900")
+    pa.zeile_speichern(ziel, 3, z1, erwartet=erste)
+    pa.zeile_speichern(ziel, 4, pa.werte_lesen("1800", "21.01.2026", "30", "52,50", "6000"), erwartet=zweite)
+    gespeichert = replace(erste, endziffer=z1.endziffer, datum=z1.datum, liter=z1.liter, preis=z1.preis,
+                          kilometerstand=z1.kilometerstand, hinweis="")
+    vorher = ziel.read_bytes()
+    with pytest.raises(VorlagenFehler, match="nicht mehr der geprüfte Beleg"):  # z. B. Zeile 4 nach Sortieren
+        pa.zeile_speichern(ziel, 4, pa.werte_lesen("545E", "20.01.2026", "40", "72,96", "11900"), erwartet=gespeichert)
+    assert ziel.read_bytes() == vorher
+    pa.zeile_speichern(ziel, 3, pa.werte_lesen("545E", "20.01.2026", "40", "72,96", "11900"),
+                       erwartet=gespeichert, original=erste)
+    assert _eintragungen(ziel)[0][5] == 72.96
+
+
+def test_alter_import_mit_einzelpositionen_wird_nicht_doppelt_gebucht(tmp_path):
+    ziel = tmp_path / "z.xlsx"
+    excel = ExcelVorlage(VORLAGE)
+    excel.speichern(ziel, [Zeile("545E", date(2026, 1, 20), 56.37, 101.41, 11836),
+                           Zeile("545E", date(2026, 1, 20), "Wäsche", 11.49)])
+    _pdf(tmp_path / "B", "a.pdf", "Super 56,37 l 101,41\n1,799 €/l\nGlanzwäsche 11,49\nSumme 112,90" + FUSS)
+    erg = verarbeiten(VORLAGE, tmp_path / "B", ziel)
+    assert erg.zeilen == [] and erg.duplikate == 1 and len(_eintragungen(ziel)) == 2
+
+
+def test_netto_summe_ist_keine_endsumme(fz):
+    d = parse("Diesel 40,00 l 70,00\n1,750 €/l\nWäsche 11,49\nGesamt netto 68,49\nMwSt 19% 13,00\n"
+              "Gesamtbetrag 81,49", fz)
+    assert d.summe == 81.49 and liter(d) == [(40.0, 81.49)]
+
+
+def test_erdgas_betrag_in_eigener_zeile(fz):
+    d = parse("Super E10 30,00 l 52,50\n1,750 €/l\nErdgas H\n10,00 kg\n14,90 EUR", fz)
+    assert d.menge == 30.0 and ("Erdgas", 14.9) in d.posten and liter(d) == [(30.0, 67.4)]
