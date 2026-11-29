@@ -1515,3 +1515,17 @@ def test_migration_verschiebt_formelbezuege(tmp_path):
     ws = openpyxl.load_workbook(ziel)["2026-01"]
     assert ws["L3"].value == '=IF(LEFT(I3,1)="*","prüfen","")&COUNTIF(I:I,"H1")'
     assert ws["B3"].value.endswith("'Liste KfZ_Fahrer'!$A$2:$C$997,2,FALSE)")
+
+
+def test_notiz_in_der_naechsten_zeile_bleibt(tmp_path):
+    ziel = tmp_path / "z.xlsx"
+    ExcelVorlage(VORLAGE).speichern(ziel, [Zeile("545E", date(2026, 1, 20), 40.0, 70.0, 11836)])
+    wb = openpyxl.load_workbook(ziel)
+    wb["2026-01"]["J4"] = "Notiz J"
+    wb["2026-01"]["I4"] = "Notiz I"
+    wb.save(ziel)
+    ExcelVorlage(ziel).speichern(ziel, [Zeile("545E", date(2026, 1, 21), 30.0, 52.5, 11900, pdf="Belege_PDF/x.pdf",
+                                              pdf_text="x")], anhaengen=True)
+    ws = belegblatt(ziel)
+    assert ws["F4"].value == 52.5 and ws["J4"].value == "Notiz J" and ws["I4"].value == "Notiz I"
+    assert "HYPERLINK" in str(ws["H4"].value)

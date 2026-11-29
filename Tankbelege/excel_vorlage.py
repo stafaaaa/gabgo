@@ -519,7 +519,7 @@ class ExcelVorlage:
             if z.pruefhinweis:
                 cells.append(self._pruef_cell(f"I{n}", z, strings))
             if n in later:
-                eigene = {"H"} * bool(z.pdf) | {"I"} * bool(z.pruefhinweis)
+                eigene = ({"H"} if z.pdf else set()) | ({"I"} if z.pruefhinweis else set())
                 fremd = [c for c in _fremde_zellen(later.pop(n)) if re.match(r'<c r="([A-Z]+)', c).group(1) not in eigene]
                 attrs = re.match(r"<row ([^>]*?)/?>", rows[n].group(0)).group(1)
                 attrs = " ".join(a for a in re.findall(r'[\w:]+="[^"]*"', attrs)
