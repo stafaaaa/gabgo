@@ -1,6 +1,6 @@
-import shutil
 import sys
 import zipfile
+from xml.etree import ElementTree
 from datetime import date
 from pathlib import Path
 
@@ -66,7 +66,12 @@ def test_duplikat_mit_reiter_im_protokoll(tmp_path):
 
 def test_vorhandene_eintragungen_ziehen_einmalig_um(tmp_path):
     ziel = tmp_path / "Tanken_2026.xlsx"
-    shutil.copy(ROOT / "Tanken_2026_11_ausgefuellt.xlsx", ziel)  # alte Datei: Belege in „Eintragungen“
+    # ältere Datei: Belege mit Datum in „Eintragungen“ (früherer Import mit getrennter Wäschezeile)
+    ExcelVorlage(VORLAGE).speichern(ziel, [Zeile("545E", None, 56.37, 101.41, 11836), Zeile("545E", None, "Wäsche", 11.49)])
+    wb = openpyxl.load_workbook(ziel)
+    for r in (3, 4):
+        wb["Eintragungen"].cell(r, 4).value = date(2026, 1, 20)
+    wb.save(ziel)
     assert len(belegzeilen(ziel)) == 2 and openpyxl.load_workbook(ziel).sheetnames[-1] == "Eintragungen"
     _pdf(tmp_path / "B", "a.pdf", "Super 56,37 l 101,41\n1,799 €/l\nGlanzwäsche 11,49\nSumme 112,90" + FUSS)
     erg = verarbeiten(VORLAGE, tmp_path / "B", ziel)
@@ -78,6 +83,10 @@ def test_vorhandene_eintragungen_ziehen_einmalig_um(tmp_path):
     assert [(r[0], r[4], r[5]) for r in ws.iter_rows(min_row=3, values_only=True)] == \
         [("545E", 56.37, 101.41), ("545E", "Wäsche", 11.49)]
     assert ws["B4"].value.startswith("=VLOOKUP(Tankbelege_2026_01[") and ws.tables["Tankbelege_2026_01"].ref == "A1:H4"
+    with zipfile.ZipFile(ziel) as z:  # alle Teile wohlgeformt, auch nach Speichern mit anderen Programmen
+        for name in z.namelist():
+            if name.endswith((".xml", ".rels")):
+                ElementTree.fromstring(z.read(name))
     assert verarbeiten(VORLAGE, tmp_path / "B", ziel).zeilen == []
 
 

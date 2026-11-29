@@ -504,7 +504,7 @@ class ExcelVorlage:
         xml = re.sub(r"<(?:drawing|legacyDrawing|legacyDrawingHF|picture)\b[^>]*/>", "", xml)
         xml = re.sub(r'\sxr\d?:uid="[^"]*"', "", xml)
         xml = re.sub(r"<tableParts\b.*?</tableParts>|<tableParts\b[^>]*/>",
-                     '<tableParts count="1"><tablePart r:id="rId1"/></tableParts>', xml, flags=re.S)
+                     f'<tableParts count="1"><tablePart xmlns:r="{NS["r"]}" r:id="rId1"/></tableParts>', xml, flags=re.S)
         xml = alt_tab.sub(f"{tabname}[", xml)
         xml = re.sub(r'(<dimension ref=")[^"]*(")', r"\g<1>A1:H2\g<2>", xml, 1)
         sheets[name] = xml
