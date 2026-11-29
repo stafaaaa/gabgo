@@ -128,6 +128,11 @@ def _zeilen_datum(row_xml: str) -> date | None:
         return None
 
 
+def _datum_leer(row_xml: str) -> bool:
+    m = next((m for m in CELL_RE.finditer(row_xml) if m.group(1) == "D"), None)
+    return m is None or not re.search(r"<v>|<is>", m.group(4) or "")
+
+
 def _zeilen_entfernen(sheet: str, raus: list) -> tuple[str, dict[int, int]]:
     """Zeilen entfernen und die folgenden Datenzeilen lückenlos nachrücken lassen. Ergebnis: (XML, {alt: neu})."""
     weg = {m.start() for m in raus}
@@ -312,11 +317,14 @@ class ExcelVorlage:
             for m in ROW_RE.finditer(sheet):
                 n = int(m.group(1))
                 d = _zeilen_datum(m.group(0)) if n >= ERSTE_DATENZEILE else None
-                (raus if d is not None and monat(d) != blatt else rest).append((n, m, d))
+                # Datum gelöscht: zurück nach "Eintragungen" (Text-Datum bleibt, wo es steht)
+                ohne = n >= ERSTE_DATENZEILE and blatt != SHEET_EINTRAG and _has_values(m.group(0)) and \
+                    _datum_leer(m.group(0))
+                (raus if (d is not None and monat(d) != blatt) or ohne else rest).append((n, m, d))
             if not raus:
                 continue
             for n, m, d in raus:
-                umzug.setdefault(monat(d), []).append(((blatt, n), m.group(0), d))
+                umzug.setdefault(monat(d) if d else SHEET_EINTRAG, []).append(((blatt, n), m.group(0), d))
             sheet, neu_nr = _zeilen_entfernen(sheet, [m for _, m, _ in raus])
             self.umgezogen.update({(blatt, a): (blatt, b) for a, b in neu_nr.items() if a != b})
             sheets[blatt] = sheet
@@ -335,7 +343,7 @@ class ExcelVorlage:
             if name not in blaetter:
                 blaetter[name] = self._monat_anlegen(parts, sheets, blaetter, name, neue_parts)
             b = blaetter[name]
-            alt = sorted(umzug.get(name, []), key=lambda u: u[2])
+            alt = sorted(umzug.get(name, []), key=lambda u: u[2] or date.min)
             eintraege = [_Umzug(x, blaetter[r[0]].tabelle, b.tabelle) for r, x, _ in alt] + [z for _, z in ziele[name]]
             sheets[name], nums, entfernt[name], letzte[name] = self._anhaengen(sheets[name], eintraege, strings, date_style)
             nummern[name] = nums

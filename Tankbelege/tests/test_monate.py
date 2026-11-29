@@ -216,3 +216,14 @@ def test_umzug_ueberschreibt_keine_notiz_im_ziel(tmp_path):
     ws = openpyxl.load_workbook(ziel)["2026-01"]
     assert excel.umgezogen == {("Eintragungen", 3): ("2026-01", 5)}
     assert (ws["J4"].value, ws["A5"].value, ws["J5"].value) == ("Notiz Januar", 1800, "Notiz zum Beleg")
+
+
+def test_geloeschtes_datum_zieht_nach_eintragungen(tmp_path):
+    ziel = tmp_path / "z.xlsx"
+    ExcelVorlage(VORLAGE).speichern(ziel, [Zeile(1800, date(2026, 1, 20), 40.0, 70.0, pruefhinweis="* Datum?")])
+    (p,) = pa.gelbe_zeilen(ziel)
+    umgezogen = {}
+    pa.zeile_speichern(ziel, p.zeile, pa.werte_lesen("1800", "", "40", "70", ""), erwartet=p, umgezogen=umgezogen)
+    assert umgezogen == {("2026-01", 3): ("Eintragungen", 3)}
+    wb = openpyxl.load_workbook(ziel)
+    assert wb["Eintragungen"]["A3"].value == 1800 and wb["2026-01"].tables["Tankbelege_2026_01"].ref == "A1:H2"

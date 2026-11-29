@@ -449,8 +449,9 @@ def _in_offenem_excel_speichern(ziel: Path, n: int, z: Zeile, fz, pruefen=lambda
         wb = next((w for w in xl.Workbooks if os.path.normcase(str(w.FullName)) == ziel_norm), None)
         if wb is None:
             return False
-        if z.datum is not None and monat(z.datum) != blatt:
-            raise VorlagenFehler(f"Mit diesem Datum gehört der Beleg in den Reiter {monat(z.datum)}. Dafür bitte "
+        if (monat(z.datum) if z.datum else SHEET_EINTRAG) != blatt:
+            raise VorlagenFehler(f"Mit diesem Datum gehört der Beleg in den Reiter "
+                                 f"{monat(z.datum) if z.datum else SHEET_EINTRAG}. Dafür bitte "
                                  f"{Path(ziel).name} in Excel speichern und schließen, dann erneut speichern.")
         ws = wb.Worksheets(blatt)
         d = ws.Range(f"D{n}").Value
