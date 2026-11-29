@@ -24,6 +24,8 @@ SCHRIFT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
     ("17109126 10:12", date(2026, 9, 17)),  # Schrägstriche als "1" gelesen
     ("Datum: 17l09l26", date(2026, 9, 17)),
     ("Beleg-Nr. 17109126", None),
+    ("28110126 10:12", date(2026, 10, 28)),
+    ("28/101126 10:12", None),  # 28.10. oder 28.01.: mehrdeutig, lieber Prüfhinweis
 ])
 def test_datum_mit_schraegstrich(text, erwartet):
     assert bc.parse_date(text) == erwartet
@@ -60,6 +62,13 @@ def test_ohne_tankkarte_bleibt_pruefhinweis(tmp_path):
     assert "Endziffer/Kennzeichen fehlt" in z.pruefhinweis and "km fehlt" in z.pruefhinweis
 
 
+def test_tankkarten_werbung_ist_keine_tankkarte(tmp_path):
+    _pdf(tmp_path / "B", "a.pdf", TANKKARTE.replace("DKV Card", "girocard\nWir akzeptieren DKV und UTA"))
+    erg = verarbeiten(VORLAGE, tmp_path / "B", tmp_path / "z.xlsx")
+    (z,) = [z for _, z in erg.zeilen]
+    assert "Endziffer/Kennzeichen fehlt" in z.pruefhinweis and "km fehlt" in z.pruefhinweis
+
+
 def test_tankkarte_nur_unsichere_werte_bleiben_markiert():
     d = bc.BelegDaten(datum=date(2026, 1, 20), menge=40.0, kraftstoff_preis=70.0, tankkarte=True)
     d.hinweise.append("OCR unsicher bei menge: 40,00, 46,00 -> 40,00 gewählt")
@@ -86,6 +95,7 @@ def test_ki_meldet_tankkarte(fz=None):
     ("km", "Kilometerstand 11836", "11836"),
     ("km", "km 118.36O", "118360"),
     ("km", "Kilometer", None),
+    ("endziffer", "GE EL 545€", "545E"),
     ("preis", "Danke", None),
 ])
 def test_wert_bereinigen(feld, text, erwartet):

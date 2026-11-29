@@ -517,8 +517,9 @@ def wert_bereinigen(feld: str, text: str) -> str | None:
         d = bc.parse_date(text)
         return d.strftime("%d.%m.%Y") if d else None
     if feld == "endziffer":
-        m = bc.PLATE_ANYWHERE.search(text.upper())
-        roh = m.group(1) if m else text.upper()
+        text = re.sub(r"(?<=\d)[€£](?!\w)", "E", text.upper())  # verlesenes "E" nach der Endziffer
+        m = bc.PLATE_ANYWHERE.search(text)
+        roh = m.group(1) if m else text
         roh = re.sub(r"[^0-9A-Z]", "", roh)
         m = re.search(r"\d{1,4}[A-Z]?$", roh) or re.search(r"\d{1,4}[A-Z]?", roh)
         return m.group(0) if m else None

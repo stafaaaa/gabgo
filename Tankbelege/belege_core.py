@@ -56,13 +56,16 @@ UNIT_PRICE = re.compile(
 QTY = re.compile(r"(?<![\d.,])(\d{1,3}[.,]\d{2,3})\s*(liter|ltr|l|kg)\b", re.I)
 DATE = re.compile(r"(?<!\d)(\d{1,2})\s?[./-]\s?(\d{1,2})\s?[./-]\s?(\d{4}|\d{2})(?!\d)")
 # Schrägstrich als "1", "l", "|" gelesen ("17109126 10:12"): nur vor einer Uhrzeit oder nach "Datum"
-_SL = r"[/|\\Il1]{1,2}"
-DATE_SLASH_OCR = re.compile(rf"(?<![\w/.,])(\d{{2}}){_SL}(\d{{2}}){_SL}(\d{{4}}|\d{{2}})(?=\s+\d{{1,2}}[:.]\d{{2}}\b)"
-                            rf"|datum\s*:?\s*(\d{{2}}){_SL}(\d{{2}}){_SL}(\d{{4}}|\d{{2}})(?!\d)", re.I)
+_SL = "/|\\Il1"
+DATE_SLASH_OCR = re.compile(r"(?<![\w/.,])([0-9/|\\Il]{6,12})(?=\s+\d{1,2}[:.]\d{2}\b)"
+                            r"|datum\s*:?\s*([0-9/|\\Il]{6,12})(?![\d/|\\Il])", re.I)
 TANKKARTE = re.compile(
     r"tank\s*-?\s*karte|flotten\s*-?\s*karte|fleet\s*-?\s*card|card\s*fleet|fuel\s*card|\bdkv\b|\buta\b|routex|"
     r"euroshell|shell\s*card|aral\s*(?:card|fleet)|esso\s*card|total(?:energies)?\s*card|\bbp\s*(?:plus|card)|"
     r"\bjet\s*card|star\s*card|avia\s*card|westfalen\s*card|logpay|eni\s*card|agip\s*card", re.I)
+# "Wir akzeptieren DKV, UTA …" ist keine Zahlung mit Tankkarte
+TANKKARTE_WERBUNG = re.compile(r"akzept|accept|willkommen|welcome|wir\s+nehmen|zahlungsm[öo]glich|erh[äa]ltlich|beantrag",
+                               re.I)
 
 DIGIT_MAP = str.maketrans({"O": "0", "o": "0", "D": "0", "Q": "0", "I": "1", "l": "1", "|": "1",
                            "!": "1", "S": "5", "s": "5", "$": "5", "B": "8", "Z": "2", "z": "2",
@@ -298,21 +301,43 @@ class BelegDaten:
         return fehlt
 
 
+def _slash_lesarten(roh: str) -> list[tuple[str, str, str]]:
+    """Alle Zerlegungen TT<sep>MM<sep>JJ(JJ) eines Tokens mit von der OCR verlesenen Schrägstrichen."""
+    out = []
+    for s1 in (1, 2):
+        for s2 in (1, 2):
+            for jl in (2, 4):
+                if 4 + s1 + s2 + jl != len(roh):
+                    continue
+                d, sep1, mo = roh[:2], roh[2:2 + s1], roh[2 + s1:4 + s1]
+                sep2, y = roh[4 + s1:4 + s1 + s2], roh[4 + s1 + s2:]
+                if (d + mo + y).isdigit() and all(c in _SL for c in sep1 + sep2):
+                    out.append((d, mo, y))
+    return out
+
+
+def _gueltig(g) -> date | None:
+    d, mo, y = int(g[0]), int(g[1]), int(g[2])
+    if y < 100:
+        y += 2000
+    if not (2000 <= y <= date.today().year + 1):
+        return None
+    try:
+        return date(y, mo, d)
+    except ValueError:
+        return None
+
+
 def parse_date(text: str) -> date | None:
     """Datum TT.MM.JJJJ, TT/MM/JJ, TT-MM-JJJJ usw.; auch mit von der OCR verlesenem Schrägstrich."""
-    heute = date.today()
     treffer = [m.groups() for m in DATE.finditer(text)]
-    treffer += [g[:3] if g[0] else g[3:] for g in (m.groups() for m in DATE_SLASH_OCR.finditer(text))]
+    for m in DATE_SLASH_OCR.finditer(text):
+        lesarten = _slash_lesarten(m.group(1) or m.group(2))
+        if len({_gueltig(g) for g in lesarten} - {None}) == 1:  # mehrdeutige Lesarten: lieber kein Datum
+            treffer += lesarten
     for g in treffer:
-        d, mo, y = int(g[0]), int(g[1]), int(g[2])
-        if y < 100:
-            y += 2000
-        if not (2000 <= y <= heute.year + 1):
-            continue
-        try:
-            return date(y, mo, d)
-        except ValueError:
-            continue
+        if d := _gueltig(g):
+            return d
     return None
 
 
@@ -324,7 +349,7 @@ def parse_text(text: str, fahrzeuge: FahrzeugListe) -> BelegDaten:
     if note:
         daten.hinweise.append(note)
     daten.datum = parse_date(text)
-    daten.tankkarte = bool(TANKKARTE.search(text))
+    daten.tankkarte = any(TANKKARTE.search(l) and not TANKKARTE_WERBUNG.search(l) for l in lines)
 
     summen, benutzt = _posten(lines)
     daten.waesche_preis = summen.pop(WAESCHE, None)
