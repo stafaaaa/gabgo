@@ -227,3 +227,12 @@ def test_geloeschtes_datum_zieht_nach_eintragungen(tmp_path):
     assert umgezogen == {("2026-01", 3): ("Eintragungen", 3)}
     wb = openpyxl.load_workbook(ziel)
     assert wb["Eintragungen"]["A3"].value == 1800 and wb["2026-01"].tables["Tankbelege_2026_01"].ref == "A1:H2"
+
+
+def test_fremdes_monatsblatt_nicht_in_pruefliste(tmp_path):
+    ziel = tmp_path / "z.xlsx"
+    ExcelVorlage(VORLAGE).speichern(ziel, [Zeile(1800, date(2026, 1, 20), 40.0, 70.0, pruefhinweis="* Datum?")])
+    wb = openpyxl.load_workbook(ziel)
+    wb.create_sheet("2025-12")["H3"] = "* eigene Notiz"
+    wb.save(ziel)
+    assert [(p.blatt, p.zeile) for p in pa.gelbe_zeilen(ziel)] == [("2026-01", 3)]

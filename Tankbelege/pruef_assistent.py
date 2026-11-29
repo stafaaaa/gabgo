@@ -12,8 +12,8 @@ from pathlib import Path
 import pymupdf
 from PIL import Image, ImageFilter, ImageOps
 
-from excel_vorlage import (ERSTE_DATENZEILE, MONAT_RE, SHEET_EINTRAG, ExcelVorlage, VorlagenFehler, Zeile, monat,
-                           sicherung_anlegen)
+from excel_vorlage import (ERSTE_DATENZEILE, MONAT_RE, SHEET_EINTRAG, SPALTEN, ExcelVorlage, VorlagenFehler, Zeile,
+                           monat, sicherung_anlegen)
 
 VORSCHAU_ORDNER = "Belege_Vorschau"
 VORSCHAU_DPI = 200
@@ -296,9 +296,13 @@ def ort_text(ref: tuple[str, int]) -> str:
     return f"Reiter {ref[0]}, Zeile {ref[1]}"
 
 
-def beleg_blaetter(namen) -> list[str]:
-    """Blätter mit Belegzeilen: "Eintragungen" (Zeilen ohne Datum) und die Monats-Reiter."""
-    return [n for n in namen if n == SHEET_EINTRAG] + sorted(n for n in namen if MONAT_RE.fullmatch(n))
+def beleg_blaetter(wb) -> list[str]:
+    """Blätter mit Belegzeilen: "Eintragungen" (Zeilen ohne Datum) und die Monats-Reiter mit Belegtabelle
+    (ein eigenes Blatt, das nur wie ein Monat heißt, zählt nicht)."""
+    def belegtabelle(ws):
+        return any([c.name for c in t.tableColumns][:len(SPALTEN)] == SPALTEN for t in ws.tables.values())
+    return [n for n in wb.sheetnames if n == SHEET_EINTRAG] + sorted(
+        n for n in wb.sheetnames if MONAT_RE.fullmatch(n) and belegtabelle(wb[n]))
 
 
 def _zeilen_werte(ziel: Path, n: int, blatt: str = SHEET_EINTRAG) -> list:
@@ -319,7 +323,7 @@ def gelbe_zeilen(ziel: Path) -> list[PruefZeile]:
     wb = openpyxl.load_workbook(ziel)
     try:
         aus = []
-        for blatt in beleg_blaetter(wb.sheetnames):
+        for blatt in beleg_blaetter(wb):
             for n, r in enumerate(wb[blatt].iter_rows(min_row=ERSTE_DATENZEILE, max_col=8, values_only=True),
                                   ERSTE_DATENZEILE):
                 r = tuple(r) + (None,) * (8 - len(r))
