@@ -48,7 +48,7 @@ POSTEN_ARTEN = [
 ]
 KEIN_POSTEN = re.compile(r"rabatt|gutschein|bonus|payback|punkte|storno|mwst|\bust\b|netto|steuer|pfand", re.I)
 TOTAL_WORDS = re.compile(r"\bsumme\b|gesamt|zu zahlen|\bbetrag\b|\btotal\b", re.I)
-NETTO_WORDS = re.compile(r"netto|\bnet\b|(?!.*\b(?:inkl|incl|brutto))(?=.*(?:mwst|\bust\b|steuer|\bvat\b))", re.I)
+NETTO_WORDS = re.compile(r"netto|\bnet\b|^(?!.*\b(?:inkl|incl|brutto))(?=.*(?:mwst|\bust\b|steuer|\bvat\b))", re.I)
 """Keine Endsumme: Netto- und Steuerzeilen, aber nicht „Gesamt inkl. MwSt.“ / „Brutto“."""
 KM_WORDS = re.compile(r"kilometer\s*-?\s*stand|km\s*[-.]?\s*stand|kilometer|\bkm\s*[:=]", re.I)
 PLATE_WORDS = re.compile(r"kennz|kfz|fahrzeug|\bkz\b", re.I)
@@ -405,11 +405,12 @@ def parse_text(text: str, fahrzeuge: FahrzeugListe) -> BelegDaten:
         if gas_preis is None:  # Betrag allein in der Zeile unter der Erdgas-Menge
             j = max((lines.index(z) for z in gas_texte if z in lines), default=-1)
             naechste = lines[j + 1] if 0 <= j < len(lines) - 1 else ""
-            if betraege(naechste) and not re.search(r"[a-zäöüß]{3,}", re.sub(r"eur|€", "", naechste, flags=re.I),
-                                                    re.I):
+            endsummen = {v for z in lines if TOTAL_WORDS.search(z) and not NETTO_WORDS.search(z) for v in amounts(z)}
+            if betraege(naechste) and betraege(naechste)[-1] not in endsummen and not re.search(
+                    r"[a-zäöüß]{3,}", re.sub(r"eur|€", "", naechste, flags=re.I), re.I):
                 gas_preis = betraege(naechste)[-1]
                 gas_texte.append(naechste)
-            else:
+            elif not endsummen:  # mit Endsumme stimmt der Excel-Preis auch ohne Erdgas-Betrag
                 daten.hinweise.append("OCR unsicher bei posten: Erdgas-Betrag nicht erkannt")
         if gas_preis is not None:
             daten.posten += ((ERDGAS, gas_preis),)
